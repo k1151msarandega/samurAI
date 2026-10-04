@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+networkx
+httpx
+pytest
+openai
+anthropic
+solara
+plotly
+pandas
+anywidget
