@@ -233,6 +233,22 @@ class Atlas:
                 "matched_phenotypes": [self.brief(self.nodes[p]) for p in hits],
                 "diseases": [{**self.brief(self.nodes[d]), "relevance": round(v["score"], 2), "matched_features": sorted(set(v["matched"]))} for d, v in ranked]}
 
+    def distinguishing_features(self, dids, limit=8):
+        """Features present in some of the given diseases but not all, rarest first: material for a follow-up question."""
+        dids = [d for d in dids if d in self.nodes and self.nodes[d]["type"] == "disease"]
+        if len(dids) < 2:
+            return {"features": [], "note": "Need at least two disease ids."}
+        has = {d: {o["id"] for _, o in self.nb(d, "disease_has_phenotype", "out")} for d in dids}
+        allp = set().union(*has.values())
+        rows = []
+        for p in allp:
+            who = [d for d in dids if p in has[d]]
+            if 0 < len(who) < len(dids):
+                rows.append({"feature": self.nodes[p]["label"], "ic": self.nodes[p].get("ic", 1.0), "present_in": [self.nodes[d]["label"] for d in who],
+                             "absent_in": [self.nodes[d]["label"] for d in dids if d not in who]})
+        rows.sort(key=lambda r: (-min(len(r["present_in"]), len(r["absent_in"])), -r["ic"]))  # most evenly splitting first
+        return {"features": rows[:limit], "note": "From HPO annotations; absence here means 'not annotated', not 'never happens'."}
+
     def site_stats(self, did):
         """Trial-site counts by country and continent (from loaded ClinicalTrials.gov data only)."""
         from . import regions as R

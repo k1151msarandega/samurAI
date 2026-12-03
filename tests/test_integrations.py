@@ -131,3 +131,65 @@ def test_get_gene_tool_is_honest_when_not_loaded():
     r = chat.run_tool(A, "get_gene", {"symbol": "GBA1"})
     assert r.get("loaded") is False and "not loaded" in r["note"]
     assert "error" in chat.run_tool(A, "get_gene", {"symbol": "NOPE"})
+
+
+# ---- v9: failover, live research, follow-up questions ----
+def _atlas():
+    from atlas.store import Atlas
+    return Atlas(ROOT / "data/graph.json")
+
+
+def test_chat_fails_over_when_first_provider_has_no_credits(monkeypatch):
+    from atlas import chat
+    for k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "WATSONX_API_KEY", "WATSONX_PROJECT_ID"): monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("WATSONX_API_KEY", "real-looking-key"); monkeypatch.setenv("WATSONX_PROJECT_ID", "proj"); monkeypatch.setenv("OPENAI_API_KEY", "sk-real-looking")
+    assert chat.providers() == ["watsonx", "openai"]
+    monkeypatch.setattr(chat, "_watsonx", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("watsonx HTTP 401")))
+    monkeypatch.setattr(chat, "_openai", lambda A, h, log, system=None: ("answer from openai", "m"))
+    text, log, how = chat.ask(_atlas(), [{"role": "user", "content": "hi"}])
+    assert "openai" in how and "watsonx unavailable" in text
+    monkeypatch.setattr(chat, "_openai", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("429 no credits")))
+    text, log, how = chat.ask(_atlas(), [{"role": "user", "content": "hi"}])
+    assert "template" in how and "429" in text
+
+
+def test_setup_hint_when_project_id_missing(monkeypatch):
+    from atlas import chat
+    for k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "WATSONX_API_KEY", "WATSONX_PROJECT_ID"): monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("WATSONX_API_KEY", "real-looking-key")
+    assert "WATSONX_PROJECT_ID" in chat.setup_hint() and chat.providers() == []
+
+
+def test_live_parsers_and_honest_failure(monkeypatch):
+    from atlas import live
+    live._cache.clear()
+    study = {"studies": [{"protocolSection": {"identificationModule": {"nctId": "NCT00000001", "briefTitle": "A sample study"},
+             "statusModule": {"overallStatus": "NOT_YET_RECRUITING", "lastUpdatePostDateStruct": {"date": "2026-11-01"}},
+             "designModule": {"phases": ["PHASE2"]}, "contactsLocationsModule": {"locations": [{"country": "Kenya"}, {"country": "Kenya"}]}}}], "totalCount": 1}
+    pm_search = {"esearchresult": {"count": "1", "idlist": ["123"]}}
+    pm_summ = {"result": {"uids": ["123"], "123": {"uid": "123", "title": "Sample paper.", "source": "J Sample", "pubdate": "2026 Nov", "authors": [{"name": "Lee A"}]}}}
+    def fake(url, timeout=25):
+        return json.dumps(study if "clinicaltrials" in url else pm_search if "esearch" in url else pm_summ)
+    monkeypatch.setattr(live, "_get", fake)
+    t = live.trials("Gaucher disease", 5, "NOT_YET_RECRUITING")
+    assert t["ok"] and t["items"][0]["countries"] == ["Kenya"] and t["items"][0]["status"] == "NOT_YET_RECRUITING" and t["retrieved"]
+    p = live.papers("Gaucher disease")
+    assert p["ok"] and p["items"][0]["pmid"] == "123" and p["items"][0]["url"].endswith("/123/")
+    live._cache.clear()
+    monkeypatch.setattr(live, "_get", lambda *a, **k: (_ for _ in ()).throw(OSError("blocked")))
+    bad = live.trials("Gaucher disease")
+    assert bad["ok"] is False and "blocked" in bad["error"] and "items" not in bad
+
+
+def test_live_tool_reports_unreachable_without_inventing(monkeypatch):
+    from atlas import live, chat
+    live._cache.clear()
+    monkeypatch.setattr(live, "_get", lambda *a, **k: (_ for _ in ()).throw(OSError("blocked")))
+    r = chat.run_tool(_atlas(), "get_live_research", {"disease_id": "MONDO:0009265"})
+    assert r["trials"]["ok"] is False and r["trials"]["items"] == [] and r["recent_papers"]["ok"] is False
+
+
+def test_distinguishing_features_split_candidates():
+    A = _atlas()
+    r = A.distinguishing_features(["MONDO:0009265", "MONDO:0009266", "MONDO:0009267"])
+    assert r["features"] and all(f["present_in"] and f["absent_in"] for f in r["features"])

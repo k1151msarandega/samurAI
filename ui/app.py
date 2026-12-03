@@ -33,7 +33,7 @@ CLUSTER_COL = {"CL:1": "#3B82F6", "CL:2": "#8B5CF6", "CL:3": "#10B981", "CL:4": 
 view = solara.reactive("Chat")
 disease_id = solara.reactive("")
 country = solara.reactive("")
-VIEWS = ["Chat", "Home", "Disease", "Clusters", "Scout", "Path", "Peer review", "Sources"]
+VIEWS = ["Chat", "Symptoms", "Home", "Disease", "Clusters", "GNN", "Scout", "Path", "Peer review", "Sources"]
 DISEASES = sorted((n for n in A.nodes.values() if n["type"] == "disease"), key=lambda n: n["label"].lower())
 DLAB = {n["id"]: n["label"] for n in DISEASES}
 
@@ -62,37 +62,71 @@ QUICK = [
     ("Symptoms", "enlarged spleen and bone pain"),
 ]
 chat_msgs = solara.reactive([])
+sym_msgs = solara.reactive([])
+SYM_STARTERS = ["My child has a swollen belly and bone pain", "She keeps stumbling and seems to be losing skills she had", "A doctor mentioned a cherry red spot in his eye"]
+
+
+def _ask(msgs, text, mode):
+    from atlas import chat
+    hist = [{"role": m["role"], "content": m["content"]} for m in msgs.value] + [{"role": "user", "content": text}]
+    msgs.value = msgs.value + [{"role": "user", "content": text}]
+    ans, log, how = chat.ask(A, hist, mode)
+    msgs.value = msgs.value + [{"role": "assistant", "content": ans, "how": how, "tools": [t[0] for t in log]}]
 
 
 @solara.lab.task
-def chat_ask(text):
-    from atlas import chat
-    hist = [{"role": m["role"], "content": m["content"]} for m in chat_msgs.value] + [{"role": "user", "content": text}]
-    chat_msgs.value = chat_msgs.value + [{"role": "user", "content": text}]
-    ans, log, how = chat.ask(A, hist)
-    chat_msgs.value = chat_msgs.value + [{"role": "assistant", "content": ans, "how": how, "tools": [t[0] for t in log]}]
+def chat_ask(text): _ask(chat_msgs, text, "chat")
 
 
-@solara.component
-def Chat():
+@solara.lab.task
+def sym_ask(text): _ask(sym_msgs, text, "symptoms")
+
+
+def model_status():
     from atlas import chat
+    ps = chat.providers()
+    names = {"watsonx": "IBM Granite (watsonx.ai)", "openai": "OpenAI", "gemini": "Gemini"}
+    if ps:
+        solara.Markdown("**AI connected.** Tried in this order: " + " → ".join(names[x] for x in ps) + ". If one fails (for example no credits) the next is used. It must call atlas tools before answering.")
+    else:
+        solara.Markdown("**No AI key detected**, so answers are built from atlas data by templates (real data, less fluent, no follow-up questions).")
+    hint = chat.setup_hint()
+    if hint:
+        solara.Warning(hint)
+
+
+def Conversation(msgs, task, starters, label):
     box = solara.use_reactive("")
-    prov = chat.provider()
-    solara.Markdown("**Atlas assistant.** " + (f"AI model connected ({'IBM Granite via watsonx.ai' if prov == 'watsonx' else prov}); it must call atlas tools before answering." if prov else
-                    "No AI key detected, so answers are built directly from atlas data by templates (still real data, less fluent). Set OPENAI_API_KEY or GEMINI_API_KEY to turn the AI on."))
     with solara.Row(style={"flex-wrap": "wrap"}):
-        for who, q in QUICK:
-            solara.Button(f"{who}: {q[:46]}…" if len(q) > 46 else f"{who}: {q}", on_click=lambda q=q: chat_ask(q), outlined=True, small=True)
-    for m in chat_msgs.value:
+        for q in starters:
+            solara.Button(q if len(q) < 60 else q[:58] + "…", on_click=lambda q=q: task(q), outlined=True, small=True)
+    for m in msgs.value:
         with solara.Card("You" if m["role"] == "user" else "Atlas"):
             solara.Markdown(m["content"])
             if m.get("how"):
                 solara.Text(f"How this was made: {m['how']} · tools: {', '.join(m['tools']) or 'none'}", style={"font-size": "11px", "color": "#64748b"})
-    if chat_ask.pending:
+    if task.pending:
         solara.ProgressLinear(True)
     with solara.Row():
-        solara.InputText("Ask about a disease, gene, feature, trial or connection", value=box, continuous_update=True)
-        solara.Button("Send", on_click=lambda: (chat_ask(box.value), box.set("")), disabled=not box.value.strip() or chat_ask.pending)
+        solara.InputText(label, value=box, continuous_update=True)
+        solara.Button("Send", on_click=lambda: (task(box.value), box.set("")), disabled=not box.value.strip() or task.pending)
+    if msgs.value:
+        solara.Button("Start over", on_click=lambda: msgs.set([]), text=True, small=True)
+
+
+@solara.component
+def Chat():
+    model_status()
+    Conversation(chat_msgs, chat_ask, [q for _, q in QUICK], "Ask about a disease, gene, feature, trial, new research or connection")
+
+
+@solara.component
+def Symptoms():
+    solara.Markdown("### Describe what you are seeing, in your own words")
+    solara.Markdown("Say it however you would say it to a friend. The assistant looks for matching clinical features, shows conditions whose research annotations mention them, "
+                    "and asks follow-up questions to narrow things down. **This is not a diagnosis**; take what you learn to a clinician or a patient group.")
+    model_status()
+    Conversation(sym_msgs, sym_ask, SYM_STARTERS, "Describe a symptom, or answer the question above")
 
 
 # ------------------------------------------------------------------ pages
@@ -112,7 +146,8 @@ def Home():
         r = A.symptom_search(qs)
         solara.Info(r.get("notice", "Conditions in this atlas whose research annotations mention these features. Not a diagnosis."))
         if not r["diseases"]:
-            solara.Markdown("No HPO feature matched. Try other wording, e.g. *enlarged spleen*, *seizures*, *cherry red spot*.")
+            solara.Markdown("No clinical feature matched those exact words.")
+            solara.Button("Describe it in a conversation instead (AI helps translate and asks follow-up questions)", on_click=lambda: (view.set("Symptoms"), sym_ask(qs)))
         else:
             solara.Markdown("Matched features: " + ", ".join(p["label"] for p in r["matched_phenotypes"]))
         for d in r["diseases"]:
@@ -187,6 +222,45 @@ def SitesPanel(did):
     solara.Markdown("Sites by continent: " + ", ".join(f"{k}: {v}" for k, v in st["by_continent"]))
 
 
+@solara.lab.task
+def live_lookup(did):
+    from atlas import live
+    return did, live.whats_new(A.nodes[did])
+
+
+def _live_block(title, b, kind):
+    solara.Markdown(f"**{title}**")
+    if not b.get("ok"):
+        solara.Warning(f"Could not reach this source just now ({b.get('error')}). That is not the same as 'nothing new'.")
+        return
+    items = b.get("items") or []
+    solara.Markdown(f"{b.get('total', len(items))} matching · retrieved {b['retrieved']}" + (" (cached)" if b.get("cached") else "") + f" · [see all]({b['url']})")
+    if not items:
+        solara.Markdown("None found for this search wording.")
+    for i in items:
+        if kind == "trial":
+            solara.Markdown(f"- [{i['nct']}]({i['url']}) {i['title']} · {i['status']}" + (f" · {i['phase']}" if i.get("phase") else "") + (f" · updated {i['last_update']}" if i.get("last_update") else "")
+                            + (f" · {', '.join(i['countries'][:4])}" if i.get("countries") else ""))
+        else:
+            solara.Markdown(f"- [{i['title']}]({i['url']}) · {i.get('journal') or ''} · {i.get('date') or ''}")
+
+
+@solara.component
+def LiveResearch(did):
+    solara.Markdown("Looked up from ClinicalTrials.gov and PubMed when you press the button, so it is current, not a saved copy. Trials and papers shown here are not vetted by this atlas.")
+    solara.Button("Check for new research now", on_click=lambda: live_lookup(did), disabled=live_lookup.pending, color="primary")
+    if live_lookup.pending:
+        solara.ProgressLinear(True)
+    elif live_lookup.error:
+        solara.Error(f"Live lookup failed: {live_lookup.exception}")
+    elif live_lookup.value and live_lookup.value[0] == did:
+        r = live_lookup.value[1]
+        solara.Markdown(f"Searched as: *{r['name_used']}*")
+        _live_block("Not yet recruiting (upcoming)", r["upcoming_trials"], "trial")
+        _live_block("Active trials, most recently updated", r["trials"], "trial")
+        _live_block("Newest papers (last 12 months)", r["papers"], "paper")
+
+
 @solara.component
 def Disease():
     if not disease_id.value:
@@ -248,6 +322,8 @@ def Disease():
             solara.Markdown(c["edge"]["explanation"])
             if c["edge"].get("contradicting_edges"):
                 solara.Warning(f"{len(c['edge']['contradicting_edges'])} contradicting claim(s) on record.")
+    with solara.Details("Live research: upcoming and recruiting trials, newest papers", expand=True):
+        LiveResearch(did)
     with solara.Details("Neighbourhood graph (dashed = inferred)"):
         solara.FigurePlotly(graph_fig(did))
     with solara.Details("Genes, protein structure and drugs"):
@@ -318,6 +394,67 @@ def Clusters():
     solara.Markdown("**Patient groups**")
     for g in c["patient_groups"]:
         solara.Markdown(f"- {g['label']} {'' if g.get('verified') else '(unverified)'}")
+
+
+_GNN_POS = {}
+
+
+def gnn_network_fig():
+    """All GNN-predicted links as one network (layout is for readability only; distance means nothing)."""
+    import networkx as nx
+    ed = [e for e in A.edges.values() if e["type"] == "gnn_predicted"]
+    G = nx.Graph()
+    for e in ed:
+        G.add_edge(e["source"], e["target"], score=e["score"])
+    if not _GNN_POS:
+        _GNN_POS.update(nx.spring_layout(G, seed=3, k=0.6))
+    fig = go.Figure()
+    for e in ed:
+        (x0, y0), (x1, y1) = _GNN_POS[e["source"]], _GNN_POS[e["target"]]
+        fig.add_trace(go.Scatter(x=[x0, x1], y=[y0, y1], mode="lines", hoverinfo="text", showlegend=False,
+                                 text=f"{DLAB.get(e['source'])} ↔ {DLAB.get(e['target'])} · score {e['score']:.2f} · {'novel' if e.get('novel') else 'already linked'}",
+                                 line=dict(color="#0e7490" if e.get("novel") else "#cbd5e1", width=0.5 + 2.5 * (e["score"] - 0.9) * 10 if e["score"] > 0.9 else 0.8, dash="dash")))
+    ns = list(G.nodes)
+    fig.add_trace(go.Scatter(x=[_GNN_POS[n][0] for n in ns], y=[_GNN_POS[n][1] for n in ns], mode="markers", hoverinfo="text", showlegend=False,
+                             hovertext=[f"{DLAB.get(n, n)} · {G.degree[n]} predicted link(s)" for n in ns],
+                             marker=dict(size=[8 + 3 * G.degree[n] for n in ns], color=[CLUSTER_COL.get(A.nodes[n].get("cluster"), "#64748b") for n in ns], line=dict(width=1, color="white"))))
+    fig.update_layout(height=560, margin=dict(l=0, r=0, t=0, b=0), xaxis=dict(visible=False), yaxis=dict(visible=False), plot_bgcolor="white")
+    return fig
+
+
+gnn_pick = solara.reactive("")
+
+
+@solara.component
+def GNN():
+    g = META.get("gnn")
+    if not g:
+        not_loaded("graph neural network results (run scripts/train_gnn.py)")
+        return
+    ev = g.get("multi_split_eval") or {}
+    solara.Markdown("### The graph neural network, and how well it works")
+    solara.Markdown(f"**Model:** {g['name']}, {g['layers']} layers, {g['dim']}-dimensional embeddings, trained on {g['n_train_edges']} gene→disease links across {g['n_nodes']} nodes. "
+                    f"**How it learns:** each node starts from its neighbours (genes, symptoms, mechanisms) and repeatedly averages what they say; diseases that end up with similar vectors are predicted to be related. "
+                    f"A fraction of known links is hidden during training and used to test it.")
+    if ev:
+        beats = ev.get("gnn_beats_baseline")
+        (solara.Success if beats else solara.Warning)(
+            f"Held-out accuracy (AUC, 0.5 = coin flip, 1.0 = perfect), averaged over {len(ev['splits'])} different splits: GNN {ev['gnn_mean']} ± {ev['gnn_sd']} vs simple phenotype-similarity baseline {ev['baseline_mean']} ± {ev['baseline_sd']}. "
+            + ("The GNN beats the baseline." if beats else "The simple baseline is currently better, and the GNN's score swings a lot between splits. On a graph this small that is expected. Treat predictions as candidates to check."))
+        df = pd.DataFrame(ev["splits"])
+        fig = go.Figure([go.Bar(name="GNN", x=df["seed"].astype(str), y=df["gnn"], marker_color="#0e7490"), go.Bar(name="Baseline", x=df["seed"].astype(str), y=df["baseline"], marker_color="#94a3b8")])
+        fig.update_layout(barmode="group", height=260, margin=dict(l=0, r=0, t=10, b=0), xaxis_title="train/test split", yaxis_title="AUC", yaxis_range=[0, 1])
+        solara.FigurePlotly(fig)
+    solara.Markdown(f"**{g['n_predictions']} predicted links** ({g['n_novel']} not already linked by shared genes or symptoms). Dashed teal = novel prediction, grey = already supported. Colour = mechanism cluster. Hover for names and scores.")
+    solara.FigurePlotly(gnn_network_fig())
+    with_pred = sorted({e[k] for e in A.edges.values() if e["type"] == "gnn_predicted" for k in ("source", "target")}, key=lambda i: DLAB.get(i, i))
+    solara.Select("Inspect one disease's predictions", values=[DLAB.get(i, i) for i in with_pred], value=gnn_pick)
+    if gnn_pick.value:
+        did = next(i for i in with_pred if DLAB.get(i, i) == gnn_pick.value)
+        solara.Markdown(f"#### {gnn_pick.value}")
+        for x in A.predictions(did, 10):
+            solara.Button(f"{x['disease']['label']} · score {x['score']:.2f}" + (" · novel" if x["novel"] else " · already linked"), on_click=lambda i=x["disease"]["id"]: open_disease(i), text=True)
+        solara.FigurePlotly(graph_fig(did))
 
 
 @solara.component
@@ -422,6 +559,6 @@ def Page():
     with solara.Column(style={"max-width": "1100px", "margin": "0 auto", "padding": "8px"}):
         solara.Info(META["notice"])
         solara.ToggleButtonsSingle(value=view, values=VIEWS)
-        {"Chat": Chat, "Home": Home, "Disease": Disease, "Clusters": Clusters, "Scout": Scout, "Path": PathView, "Peer review": PeerReview, "Sources": Sources}[view.value]()
+        {"Chat": Chat, "Symptoms": Symptoms, "GNN": GNN, "Home": Home, "Disease": Disease, "Clusters": Clusters, "Scout": Scout, "Path": PathView, "Peer review": PeerReview, "Sources": Sources}[view.value]()
         if META["sources_not_loaded"]:
             solara.Text("Not yet ingested: " + ", ".join(META["sources_not_loaded"]), style={"font-size": "12px", "color": "#92400e"})

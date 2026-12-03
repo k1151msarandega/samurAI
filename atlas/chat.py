@@ -9,6 +9,12 @@ SYSTEM = ("You are the Rare Disease Atlas assistant for families, patient leader
           "3) If a tool says data is not loaded or returns a gap, say so plainly; never fill the gap. 4) Plain language, about a 12-year-old reading level, short. "
           "5) End with one next step that is a conversation with a clinician or patient group. Never say 'you have' or 'you may have'.")
 
+SYMPTOM_SYSTEM = ("You help a family or clinician describe symptoms so the Rare Disease Atlas can find conditions whose research annotations mention them. NEVER a diagnosis; never say 'you have' or 'you may have'. "
+                  "HOW: 1) Translate everyday wording into several clinical phrasings yourself (e.g. 'big belly' -> 'abdominal distension', 'enlarged spleen', 'splenomegaly') and call search_symptoms with those. "
+                  "2) If the description is vague or the top results are many or close, call distinguishing_features on the top 3-4 disease ids and ask ONE plain-language follow-up question about a feature that splits them (age it started, which body part, what the eyes/bones/belly/movement look like). "
+                  "3) After each answer, search again with everything said so far and show the updated shortlist with the features that matched. 4) Only state what tool results say; if nothing matches, say so and ask for other wording. "
+                  "5) Plain language (12-year-old reading level), short. Every few turns suggest talking to a clinician or a patient group.")
+
 TOOL_DEFS = [
     ("search_atlas", "Find diseases, genes, mechanisms or patient groups by name, synonym or ID.", {"q": "string"}),
     ("search_symptoms", "Find conditions whose annotations mention described features (everyday wording ok). Not a diagnosis.", {"q": "string"}),
@@ -21,6 +27,8 @@ TOOL_DEFS = [
     ("find_path", "Evidence chain between two node ids.", {"src": "string", "dst": "string"}),
     ("scout_mechanism", "Clusters ranked for a mechanism id (e.g. MECH:SPHINGOLIPID), with patient groups.", {"mechanism_id": "string"}),
     ("get_gene", "Protein, AlphaFold structure link, tractability and known drugs for a gene symbol (from loaded UniProt/AlphaFold/Open Targets data).", {"symbol": "string"}),
+    ("get_live_research", "LIVE lookup (right now) of recruiting/upcoming trials and the newest PubMed papers for a disease. Use for 'what's new', 'any trials', 'recent research'.", {"disease_id": "string"}),
+    ("distinguishing_features", "Given several disease ids (comma-separated), features that some have and others lack: use them to ask the user ONE useful follow-up question.", {"disease_ids": "string"}),
     ("list_mechanisms", "List mechanism ids and names.", {}),
 ]
 
@@ -29,6 +37,7 @@ def run_tool(A, name, a):
     def brief(x): return {k: x[k] for k in ("id", "label", "type", "cluster") if k in x}
     if name == "search_atlas": return [dict(brief(r), score=r["score"]) for r in A.search(a["q"], None, 8)]
     if name == "search_symptoms": return A.symptom_search(a["q"], 8)
+    if name == "distinguishing_features": return A.distinguishing_features([x.strip() for x in a.get("disease_ids", "").split(",") if x.strip()])
     did = a.get("disease_id")
     if did and (did not in A.nodes or A.nodes[did]["type"] != "disease"):
         return {"error": f"'{did}' is not a disease id. Call search_atlas first."}
@@ -53,6 +62,13 @@ def run_tool(A, name, a):
         if not n.get("uniprot"):
             return {"gene": n["label"], "loaded": False, "note": "UniProt, AlphaFold and Open Targets data are not loaded for this gene yet."}
         return {k: n.get(k) for k in ("label", "uniprot", "protein_name", "alphafold_url", "tractability", "drugs")}
+    if name == "get_live_research":
+        from . import live
+        r = live.whats_new(A.nodes[did])
+        slim = lambda b, keys: {"ok": b.get("ok"), "error": b.get("error"), "retrieved": b.get("retrieved"), "total_matching": b.get("total"), "items": [{k: i.get(k) for k in keys} for i in (b.get("items") or [])[:6]]}
+        tk = ("nct", "title", "status", "phase", "last_update", "countries", "url")
+        return {"disease": r["disease"], "searched_as": r["name_used"], "trials": slim(r["trials"], tk), "upcoming_trials": slim(r["upcoming_trials"], tk),
+                "recent_papers": slim(r["papers"], ("pmid", "title", "journal", "date", "url")), "note": "Live from ClinicalTrials.gov and PubMed; a source with ok=false could not be reached (not the same as none exist)."}
     if name == "list_mechanisms": return [brief(n) for n in A.nodes.values() if n["type"] == "mechanism"]
     return {"error": "unknown tool"}
 
@@ -69,17 +85,50 @@ def provider():
     return "openai" if _key("OPENAI_API_KEY") else "gemini" if (_key("GEMINI_API_KEY") or _key("GOOGLE_API_KEY")) else None
 
 
+def providers():
+    """Providers that have credentials, in the order tried: IBM watsonx first, then OpenAI, then Gemini."""
+    from . import watsonx
+    out = []
+    if watsonx.available() and os.getenv("ATLAS_PREFER_GRANITE", "1") != "0": out.append("watsonx")
+    if _key("OPENAI_API_KEY"): out.append("openai")
+    if _key("GEMINI_API_KEY") or _key("GOOGLE_API_KEY"): out.append("gemini")
+    return out
+
+
+def setup_hint():
+    """Why IBM is not being used, if it is not (shown in the UI)."""
+    from . import watsonx
+    if watsonx.available(): return ""
+    has_key = bool(_key("WATSONX_API_KEY") or _key("IBM_CLOUD_API_KEY"))
+    has_proj = bool(_key("WATSONX_PROJECT_ID"))
+    if has_key and not has_proj: return "IBM key found but WATSONX_PROJECT_ID is missing, so IBM Granite is not being used."
+    if has_proj and not has_key: return "WATSONX_PROJECT_ID found but WATSONX_API_KEY is missing."
+    return ""
+
+
+_spent = {}
+
+
+def _budget_ok():
+    """Protects your credits on a public link: ATLAS_DAILY_AI_LIMIT model-backed answers per day across all visitors (default 300)."""
+    from datetime import date
+    d = date.today().isoformat()
+    _spent.clear() if d not in _spent else None
+    _spent[d] = _spent.get(d, 0) + 1
+    return _spent[d] <= int(os.getenv("ATLAS_DAILY_AI_LIMIT", "300"))
+
+
 def _schema(params): return {"type": "object", "properties": {k: {"type": v} for k, v in params.items()}, "required": list(params)}
 
 
 def _trim(x, n=7000): return json.dumps(x, default=str)[:n]
 
 
-def _openai(A, history, log):
+def _openai(A, history, log, system=None):
     from openai import OpenAI
     c, model = OpenAI(api_key=_key("OPENAI_API_KEY")), os.getenv("ATLAS_MODEL_CHAT_OPENAI", "gpt-4o-mini")
     tools = [{"type": "function", "function": {"name": n, "description": d, "parameters": _schema(p)}} for n, d, p in TOOL_DEFS]
-    msgs = [{"role": "system", "content": SYSTEM}] + history
+    msgs = [{"role": "system", "content": system or SYSTEM}] + history
     for _ in range(6):
         r = c.chat.completions.create(model=model, messages=msgs, tools=tools).choices[0].message
         if not r.tool_calls: return r.content or "", model
@@ -90,10 +139,10 @@ def _openai(A, history, log):
     return "I could not finish gathering the evidence. Please try a narrower question.", model
 
 
-def _watsonx(A, history, log):
+def _watsonx(A, history, log, system=None):
     from . import watsonx
     tools = [{"type": "function", "function": {"name": n, "description": d, "parameters": {"type": "object", "properties": {k: {"type": "string"} for k in p}, "required": list(p)}}} for n, d, p in TOOL_DEFS]
-    msgs = [{"role": "system", "content": SYSTEM}] + history
+    msgs = [{"role": "system", "content": system or SYSTEM}] + history
     for _ in range(6):
         m = watsonx.chat(msgs, tools=tools, max_tokens=900)
         if not m["tool_calls"]:
@@ -109,14 +158,14 @@ def _watsonx(A, history, log):
     return "I could not finish gathering the evidence. Please try a narrower question.", watsonx.model()
 
 
-def _gemini(A, history, log):
+def _gemini(A, history, log, system=None):
     import httpx
     key, model = _key("GEMINI_API_KEY") or _key("GOOGLE_API_KEY"), os.getenv("ATLAS_MODEL_CHAT_GEMINI", "gemini-2.0-flash")
     decl = [{"name": n, "description": d, "parameters": {"type": "OBJECT", "properties": {k: {"type": v.upper()} for k, v in p.items()}, **({"required": list(p)} if p else {})}} for n, d, p in TOOL_DEFS]
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]} for m in history]
     for _ in range(6):
         r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", params={"key": key}, timeout=60,
-                       json={"systemInstruction": {"parts": [{"text": SYSTEM}]}, "contents": contents, "tools": [{"functionDeclarations": decl}]})
+                       json={"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents, "tools": [{"functionDeclarations": decl}]})
         r.raise_for_status()
         parts = r.json()["candidates"][0]["content"].get("parts", [])
         calls = [p["functionCall"] for p in parts if "functionCall" in p]
@@ -194,15 +243,20 @@ def _offline(A, text, log):
     return "\n".join(lines)
 
 
-def ask(A, history):
-    """history: [{'role':'user'|'assistant','content':str}]. Returns (answer, tool_log, how)."""
-    log, prov = [], provider()
-    if prov:
+def ask(A, history, mode="chat"):
+    """history: [{'role':'user'|'assistant','content':str}]. mode 'symptoms' uses the symptom-dialogue prompt.
+    Tries each configured provider in turn (IBM, OpenAI, Gemini); one failing (e.g. no credits) does not stop the next. Returns (answer, tool_log, how)."""
+    provs, notes = providers(), []
+    system = SYMPTOM_SYSTEM if mode == "symptoms" else SYSTEM
+    if provs and not _budget_ok():
+        provs, notes = [], ["daily AI limit for this public demo reached"]
+    for prov in provs:
+        log = []
         try:
-            text, model = {"watsonx": _watsonx, "openai": _openai, "gemini": _gemini}[prov](A, history, log)
-            return text, log, f"{prov}:{model} (tools called: {len(log)})"
+            text, model = {"watsonx": _watsonx, "openai": _openai, "gemini": _gemini}[prov](A, history, log, system)
+            prefix = f"_({'; '.join(notes)}, so this answer came from {prov}.)_\n\n" if notes else ""
+            return prefix + text, log, f"{prov}:{model} (tools called: {len(log)})"
         except Exception as e:
-            note = f"AI model unavailable ({str(e)[:80]}); answered from atlas data with a template instead.\n\n"
-    else:
-        note = ""
-    return note + _offline(A, history[-1]["content"], log), log, "template from atlas data (no AI model used)"
+            notes.append(f"{prov} unavailable: {str(e)[:70]}")
+    note = (f"AI model unavailable ({'; '.join(notes)}); answered from atlas data with a template instead.\n\n") if notes else ""
+    return note + _offline(A, history[-1]["content"], []), [], "template from atlas data (no AI model used)"

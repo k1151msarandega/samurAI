@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PY = sys.executable
 quick = "--quick" in sys.argv
-has_llm = bool(os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY"))
+has_llm = bool(os.getenv("WATSONX_API_KEY") and os.getenv("WATSONX_PROJECT_ID") or os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY"))
 
 
 def run(title, *cmd, ok=True):
