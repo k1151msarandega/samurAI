@@ -1,2 +1,0 @@
-# samurAI
-Rare Disease Atlas
