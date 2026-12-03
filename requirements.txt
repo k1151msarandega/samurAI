@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+networkx
+httpx
+pytest
+openai
+anthropic
