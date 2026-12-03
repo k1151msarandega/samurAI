@@ -1,0 +1,674 @@
+{
+ "model": {
+  "name": "GraphSAGE (PyTorch Geometric)",
+  "layers": 2,
+  "dim": 64,
+  "epochs": 150,
+  "best_epoch": 150,
+  "seed": 42,
+  "method": "2-layer GraphSAGE, trained to predict held-out gene->disease links; disease embeddings ranked by cosine similarity",
+  "test_auc": 0.6942,
+  "baseline_auc": 0.7521,
+  "baseline": "max IC-weighted phenotype similarity to diseases the gene is known to cause",
+  "n_nodes": 1082,
+  "n_train_edges": 1700,
+  "n_predictions": 109,
+  "n_novel": 95
+ },
+ "predictions": [
+  {
+   "source": "MONDO:0008045",
+   "target": "MONDO:0017721",
+   "score": 0.99,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0008045",
+   "target": "MONDO:0017722",
+   "score": 0.99,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0008045",
+   "target": "MONDO:0009265",
+   "score": 0.987,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0008199",
+   "target": "MONDO:0009218",
+   "score": 0.997,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0008199",
+   "target": "MONDO:0016091",
+   "score": 0.995,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0008199",
+   "target": "MONDO:0009267",
+   "score": 0.993,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0008768",
+   "target": "MONDO:0981164",
+   "score": 0.988,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0008768",
+   "target": "MONDO:0980711",
+   "score": 0.971,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009064",
+   "target": "MONDO:0014515",
+   "score": 0.998,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009064",
+   "target": "MONDO:0010425",
+   "score": 0.996,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009064",
+   "target": "MONDO:0019264",
+   "score": 0.988,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009066",
+   "target": "MONDO:0009738",
+   "score": 0.984,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009066",
+   "target": "MONDO:0009268",
+   "score": 0.983,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009066",
+   "target": "MONDO:0012719",
+   "score": 0.981,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009218",
+   "target": "MONDO:0009756",
+   "score": 0.996,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009218",
+   "target": "MONDO:0016091",
+   "score": 0.989,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009254",
+   "target": "MONDO:0009562",
+   "score": 0.995,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009254",
+   "target": "MONDO:0014147",
+   "score": 0.982,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009260",
+   "target": "MONDO:0009261",
+   "score": 0.994,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009260",
+   "target": "MONDO:0009660",
+   "score": 0.99,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009260",
+   "target": "MONDO:0009262",
+   "score": 0.987,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009261",
+   "target": "MONDO:0009660",
+   "score": 0.999,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009261",
+   "target": "MONDO:0009262",
+   "score": 0.999,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0009262",
+   "target": "MONDO:0009660",
+   "score": 1.0,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009265",
+   "target": "MONDO:0017721",
+   "score": 0.998,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009265",
+   "target": "MONDO:0017722",
+   "score": 0.995,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009265",
+   "target": "MONDO:0009499",
+   "score": 0.992,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009266",
+   "target": "MONDO:0017723",
+   "score": 0.995,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009266",
+   "target": "MONDO:0010857",
+   "score": 0.992,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009266",
+   "target": "MONDO:0011945",
+   "score": 0.989,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0009267",
+   "target": "MONDO:0016091",
+   "score": 0.999,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009267",
+   "target": "MONDO:0011945",
+   "score": 0.999,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009267",
+   "target": "MONDO:0010857",
+   "score": 0.996,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009268",
+   "target": "MONDO:0015059",
+   "score": 0.998,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009268",
+   "target": "MONDO:0012719",
+   "score": 0.994,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009268",
+   "target": "MONDO:0017160",
+   "score": 0.988,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009499",
+   "target": "MONDO:0009590",
+   "score": 0.999,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0009499",
+   "target": "MONDO:0017721",
+   "score": 0.993,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009562",
+   "target": "MONDO:0009744",
+   "score": 0.98,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009562",
+   "target": "MONDO:0014147",
+   "score": 0.972,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009590",
+   "target": "MONDO:0010006",
+   "score": 0.991,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009590",
+   "target": "MONDO:0016090",
+   "score": 0.989,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0009591",
+   "target": "MONDO:0017730",
+   "score": 0.986,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0009650",
+   "target": "MONDO:0018931",
+   "score": 0.986,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0009658",
+   "target": "MONDO:0018485",
+   "score": 0.997,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009658",
+   "target": "MONDO:0009662",
+   "score": 0.973,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009659",
+   "target": "MONDO:0010674",
+   "score": 0.994,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009659",
+   "target": "MONDO:0009757",
+   "score": 0.983,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009659",
+   "target": "MONDO:0011873",
+   "score": 0.976,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009661",
+   "target": "MONDO:0018485",
+   "score": 0.972,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009738",
+   "target": "MONDO:0015059",
+   "score": 0.99,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009268",
+   "target": "MONDO:0009738",
+   "score": 0.985,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009744",
+   "target": "MONDO:0012414",
+   "score": 0.998,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009744",
+   "target": "MONDO:0009757",
+   "score": 0.978,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0008199",
+   "target": "MONDO:0009756",
+   "score": 0.987,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009756",
+   "target": "MONDO:0011842",
+   "score": 0.977,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009757",
+   "target": "MONDO:0014665",
+   "score": 0.976,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009499",
+   "target": "MONDO:0010006",
+   "score": 0.99,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0010006",
+   "target": "MONDO:0016090",
+   "score": 0.984,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0010425",
+   "target": "MONDO:0019264",
+   "score": 0.994,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0010425",
+   "target": "MONDO:0014515",
+   "score": 0.992,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0010674",
+   "target": "MONDO:0011873",
+   "score": 0.991,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0010830",
+   "target": "MONDO:0011144",
+   "score": 0.979,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0010857",
+   "target": "MONDO:0011945",
+   "score": 0.997,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0010857",
+   "target": "MONDO:0016091",
+   "score": 0.993,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0010857",
+   "target": "MONDO:0011706",
+   "score": 0.992,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0011706",
+   "target": "MONDO:0012719",
+   "score": 0.988,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009267",
+   "target": "MONDO:0011706",
+   "score": 0.988,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0011758",
+   "target": "MONDO:0017160",
+   "score": 0.974,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0011758",
+   "target": "MONDO:0017809",
+   "score": 0.972,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0011759",
+   "target": "MONDO:0011760",
+   "score": 1.0,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0008199",
+   "target": "MONDO:0011842",
+   "score": 0.993,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0011842",
+   "target": "MONDO:0012719",
+   "score": 0.992,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009268",
+   "target": "MONDO:0011842",
+   "score": 0.984,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009262",
+   "target": "MONDO:0011871",
+   "score": 0.978,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009660",
+   "target": "MONDO:0011871",
+   "score": 0.978,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009261",
+   "target": "MONDO:0011871",
+   "score": 0.977,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0011945",
+   "target": "MONDO:0016091",
+   "score": 0.998,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0012221",
+   "target": "MONDO:0012222",
+   "score": 0.997,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009757",
+   "target": "MONDO:0012414",
+   "score": 0.974,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0012719",
+   "target": "MONDO:0016091",
+   "score": 0.996,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009267",
+   "target": "MONDO:0012719",
+   "score": 0.995,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009744",
+   "target": "MONDO:0014147",
+   "score": 0.975,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0014515",
+   "target": "MONDO:0019264",
+   "score": 0.992,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0014665",
+   "target": "MONDO:0019264",
+   "score": 0.97,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0015059",
+   "target": "MONDO:0017160",
+   "score": 0.995,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0009499",
+   "target": "MONDO:0016090",
+   "score": 0.989,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0017160",
+   "target": "MONDO:0017809",
+   "score": 0.997,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009590",
+   "target": "MONDO:0017593",
+   "score": 0.985,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009499",
+   "target": "MONDO:0017593",
+   "score": 0.982,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0016090",
+   "target": "MONDO:0017593",
+   "score": 0.979,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0017721",
+   "target": "MONDO:0017722",
+   "score": 0.996,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0011945",
+   "target": "MONDO:0017723",
+   "score": 0.996,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009267",
+   "target": "MONDO:0017723",
+   "score": 0.994,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0017729",
+   "target": "MONDO:0017730",
+   "score": 0.981,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0015059",
+   "target": "MONDO:0017809",
+   "score": 0.985,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009738",
+   "target": "MONDO:0017809",
+   "score": 0.975,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0018467",
+   "target": "MONDO:0100151",
+   "score": 0.999,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0017723",
+   "target": "MONDO:0018467",
+   "score": 0.99,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0011945",
+   "target": "MONDO:0018467",
+   "score": 0.983,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0019148",
+   "target": "MONDO:0019149",
+   "score": 0.998,
+   "novel": false
+  },
+  {
+   "source": "MONDO:0009265",
+   "target": "MONDO:0019346",
+   "score": 0.984,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0017721",
+   "target": "MONDO:0019346",
+   "score": 0.979,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009499",
+   "target": "MONDO:0019346",
+   "score": 0.975,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0017723",
+   "target": "MONDO:0100151",
+   "score": 0.991,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0011945",
+   "target": "MONDO:0100151",
+   "score": 0.982,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009268",
+   "target": "MONDO:0850058",
+   "score": 0.985,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0017160",
+   "target": "MONDO:0850058",
+   "score": 0.981,
+   "novel": true
+  },
+  {
+   "source": "MONDO:0009066",
+   "target": "MONDO:0850058",
+   "score": 0.978,
+   "novel": true
+  }
+ ]
+}
