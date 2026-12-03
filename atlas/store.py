@@ -18,6 +18,13 @@ LAY = {  # everyday wording -> HPO wording. Small curated list, used only to wid
     "cloudy eyes": "corneal opacity", "heart problems": "cardiomyopathy", "enlarged heart": "cardiomegaly", "hearing loss": "hearing impairment", "deaf": "hearing impairment",
     "vision loss": "visual impairment", "blind": "blindness", "tired": "fatigue", "tiredness": "fatigue", "short stature": "short stature", "joint stiffness": "joint stiffness",
     "tingling": "paresthesia", "nerve pain": "neuropathic pain", "balance problems": "ataxia", "clumsy": "ataxia", "bruising": "easy bruising", "nosebleeds": "epistaxis",
+    "swollen belly": "abdominal distention|protuberant abdomen|hepatosplenomegaly|splenomegaly", "big belly": "abdominal distention|protuberant abdomen|hepatosplenomegaly|splenomegaly", "bloated belly": "abdominal distention|protuberant abdomen|hepatosplenomegaly|splenomegaly", "swollen stomach": "abdominal distention|protuberant abdomen|hepatosplenomegaly|splenomegaly",
+    "throwing up": "vomiting", "throw up": "vomiting", "puking": "vomiting", "sick to my stomach": "nausea", "headache": "headache", "headaches": "headache",
+    "bone pain": "bone pain", "bones hurt": "bone pain", "broken bones": "bone fracture", "fractures": "bone fracture", "bleeding easily": "easy bruising",
+    "pale": "pallor", "anemia": "anemia", "low platelets": "thrombocytopenia", "stunted growth": "growth delay", "not growing": "growth delay",
+    "walking problems": "gait disturbance", "trouble walking": "gait disturbance", "stumbling": "ataxia", "shaking": "tremor", "tremors": "tremor",
+    "speech problems": "dysarthria", "slurred speech": "dysarthria", "memory loss": "memory impairment", "dementia": "dementia", "seizure": "seizure",
+    "stiff muscles": "spasticity", "muscle stiffness": "spasticity", "skin rash": "skin rash", "red spots on skin": "angiokeratoma", "burning pain": "neuropathic pain",
     "swallowing problems": "dysphagia", "trouble swallowing": "dysphagia", "breathing problems": "respiratory insufficiency", "kidney failure": "renal failure",
 }
 
@@ -214,7 +221,7 @@ class Atlas:
         hits = {}
         for t in terms:
             t = t.strip()
-            variants = [t] + ([t[:-1]] if t.endswith('s') and len(t) > 4 else []) + [v for k, v in LAY.items() if k in t]
+            variants = [t] + ([t[:-1]] if t.endswith('s') and len(t) > 4 else []) + [x for k, v in LAY.items() if k in t for x in v.split('|')]
             if not any(self.search(v, ["phenotype"], 1) for v in variants):  # last resort: any single word
                 variants += [w for w in norm(t).split() if len(w) > 4 and w not in GENERIC]
             for v in variants:
@@ -232,6 +239,15 @@ class Atlas:
                 "notice": "Conditions in this atlas whose research annotations mention these features. Not a diagnosis.",
                 "matched_phenotypes": [self.brief(self.nodes[p]) for p in hits],
                 "diseases": [{**self.brief(self.nodes[d]), "relevance": round(v["score"], 2), "matched_features": sorted(set(v["matched"]))} for d, v in ranked]}
+
+    def pair_overlap(self, a, b, limit=5):
+        """What two diseases visibly share in this graph (genes, cluster, most specific shared features). This describes the graph, not the model's internal reasoning."""
+        ga, gb = set(self.nodes[a].get("genes", [])), set(self.nodes[b].get("genes", []))
+        fa = {o["id"] for _, o in self.nb(a, "disease_has_phenotype", "out")}
+        fb = {o["id"] for _, o in self.nb(b, "disease_has_phenotype", "out")}
+        sh = sorted(fa & fb, key=lambda p: -self.nodes[p].get("ic", 1.0))
+        return {"shared_genes": sorted(ga & gb), "same_cluster": self.nodes[a].get("cluster") == self.nodes[b].get("cluster") and self.nodes[a].get("cluster"),
+                "n_shared_features": len(sh), "top_shared_features": [self.nodes[p]["label"] for p in sh[:limit]], "n_features": (len(fa), len(fb))}
 
     def distinguishing_features(self, dids, limit=8):
         """Features present in some of the given diseases but not all, rarest first: material for a follow-up question."""

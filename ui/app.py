@@ -157,6 +157,16 @@ def Home():
         return
     res = A.search(qs, None, 12)
     if not res:
+        r = A.symptom_search(qs)
+        if r["diseases"]:
+            solara.Info("No disease, gene or ID is called that, so I read it as symptoms. Conditions in this atlas whose annotations mention them (not a diagnosis):")
+            solara.Markdown("Matched features: " + ", ".join(p["label"] for p in r["matched_phenotypes"]))
+            for d in r["diseases"]:
+                with solara.Row(style={"align-items": "center"}):
+                    solara.Button(d["label"], on_click=lambda i=d["id"]: open_disease(i), text=True)
+                    solara.Text(f"mentions: {', '.join(d['matched_features'])}")
+            solara.Button("Describe it in a conversation to narrow it down", on_click=lambda: (view.set("Symptoms"), sym_ask(qs)))
+            return
         solara.Markdown(f"Nothing in this atlas matches **{qs}**. That does not mean the condition doesn't exist: only {META['counts']['diseases']} lysosomal diseases are loaded. "
                         "Next steps: ask a clinician or NORD / Orphanet about related conditions.")
     for r in res:
@@ -396,33 +406,47 @@ def Clusters():
         solara.Markdown(f"- {g['label']} {'' if g.get('verified') else '(unverified)'}")
 
 
-_GNN_POS = {}
+_GNN_POS, _GNN_NODES = {}, []
 
 
-def gnn_network_fig():
-    """All GNN-predicted links as one network (layout is for readability only; distance means nothing)."""
+def gnn_network_fig(selected=None):
+    """All GNN-predicted links as one network. Layout is for readability only (distance means nothing). The selected disease and its predicted links are highlighted."""
     import networkx as nx
     ed = [e for e in A.edges.values() if e["type"] == "gnn_predicted"]
     G = nx.Graph()
     for e in ed:
-        G.add_edge(e["source"], e["target"], score=e["score"])
+        G.add_edge(e["source"], e["target"])
     if not _GNN_POS:
         _GNN_POS.update(nx.spring_layout(G, seed=3, k=0.6))
+    ns = list(G.nodes)
+    _GNN_NODES[:] = ns
+    near = set(G.neighbors(selected)) | {selected} if selected in G else set()
     fig = go.Figure()
     for e in ed:
         (x0, y0), (x1, y1) = _GNN_POS[e["source"]], _GNN_POS[e["target"]]
+        hot = selected in (e["source"], e["target"])
         fig.add_trace(go.Scatter(x=[x0, x1], y=[y0, y1], mode="lines", hoverinfo="text", showlegend=False,
                                  text=f"{DLAB.get(e['source'])} ↔ {DLAB.get(e['target'])} · score {e['score']:.2f} · {'novel' if e.get('novel') else 'already linked'}",
-                                 line=dict(color="#0e7490" if e.get("novel") else "#cbd5e1", width=0.5 + 2.5 * (e["score"] - 0.9) * 10 if e["score"] > 0.9 else 0.8, dash="dash")))
-    ns = list(G.nodes)
+                                 line=dict(color="#0e7490" if hot else ("#cbd5e1" if selected else "#7aa5b3"), width=3.5 if hot else 0.8, dash="solid" if hot else "dash")))
     fig.add_trace(go.Scatter(x=[_GNN_POS[n][0] for n in ns], y=[_GNN_POS[n][1] for n in ns], mode="markers", hoverinfo="text", showlegend=False,
-                             hovertext=[f"{DLAB.get(n, n)} · {G.degree[n]} predicted link(s)" for n in ns],
-                             marker=dict(size=[8 + 3 * G.degree[n] for n in ns], color=[CLUSTER_COL.get(A.nodes[n].get("cluster"), "#64748b") for n in ns], line=dict(width=1, color="white"))))
-    fig.update_layout(height=560, margin=dict(l=0, r=0, t=0, b=0), xaxis=dict(visible=False), yaxis=dict(visible=False), plot_bgcolor="white")
+                            hovertext=[f"{DLAB.get(n, n)} · {G.degree[n]} predicted link(s) · click to inspect" for n in ns],
+                            marker=dict(size=[(22 if n == selected else 8 + 3 * G.degree[n]) for n in ns], opacity=[1 if (not selected or n in near) else 0.25 for n in ns],
+                                        color=[CLUSTER_COL.get(A.nodes[n].get("cluster"), "#64748b") for n in ns],
+                                        line=dict(width=[3 if n == selected else 1 for n in ns], color=["#111827" if n == selected else "white" for n in ns]))))
+    fig.update_layout(height=560, margin=dict(l=0, r=0, t=0, b=0), xaxis=dict(visible=False), yaxis=dict(visible=False), plot_bgcolor="white", clickmode="event")
     return fig
 
 
 gnn_pick = solara.reactive("")
+
+
+def _gnn_click(data):
+    try:
+        pt = data["points"]
+        if pt["trace_indices"][0] == len([e for e in A.edges.values() if e["type"] == "gnn_predicted"]):
+            gnn_pick.value = DLAB.get(_GNN_NODES[pt["point_indices"][0]], "")
+    except Exception:
+        pass
 
 
 @solara.component
@@ -443,18 +467,28 @@ def GNN():
             + ("The GNN beats the baseline." if beats else "The simple baseline is currently better, and the GNN's score swings a lot between splits. On a graph this small that is expected. Treat predictions as candidates to check."))
         df = pd.DataFrame(ev["splits"])
         fig = go.Figure([go.Bar(name="GNN", x=df["seed"].astype(str), y=df["gnn"], marker_color="#0e7490"), go.Bar(name="Baseline", x=df["seed"].astype(str), y=df["baseline"], marker_color="#94a3b8")])
-        fig.update_layout(barmode="group", height=260, margin=dict(l=0, r=0, t=10, b=0), xaxis_title="train/test split", yaxis_title="AUC", yaxis_range=[0, 1])
+        fig.update_layout(barmode="group", height=240, margin=dict(l=0, r=0, t=10, b=0), xaxis_title="train/test split", yaxis_title="AUC", yaxis_range=[0, 1])
         solara.FigurePlotly(fig)
-    solara.Markdown(f"**{g['n_predictions']} predicted links** ({g['n_novel']} not already linked by shared genes or symptoms). Dashed teal = novel prediction, grey = already supported. Colour = mechanism cluster. Hover for names and scores.")
-    solara.FigurePlotly(gnn_network_fig())
     with_pred = sorted({e[k] for e in A.edges.values() if e["type"] == "gnn_predicted" for k in ("source", "target")}, key=lambda i: DLAB.get(i, i))
-    solara.Select("Inspect one disease's predictions", values=[DLAB.get(i, i) for i in with_pred], value=gnn_pick)
-    if gnn_pick.value:
-        did = next(i for i in with_pred if DLAB.get(i, i) == gnn_pick.value)
-        solara.Markdown(f"#### {gnn_pick.value}")
-        for x in A.predictions(did, 10):
-            solara.Button(f"{x['disease']['label']} · score {x['score']:.2f}" + (" · novel" if x["novel"] else " · already linked"), on_click=lambda i=x["disease"]["id"]: open_disease(i), text=True)
-        solara.FigurePlotly(graph_fig(did))
+    solara.Markdown(f"### Explore the {g['n_predictions']} predicted links")
+    solara.Markdown("**Click a dot in the network, or pick a disease**, to see what the model predicts for it and what the two diseases actually share. Teal = highlighted predictions; colour = mechanism cluster.")
+    solara.Select("Disease", values=[DLAB.get(i, i) for i in with_pred], value=gnn_pick)
+    sel = next((i for i in with_pred if DLAB.get(i, i) == gnn_pick.value), None)
+    if sel:
+        with solara.Card(f"Predictions for {gnn_pick.value}"):
+            for x in A.predictions(sel, 10):
+                o, other = A.pair_overlap(sel, x["disease"]["id"]), x["disease"]
+                why = []
+                if o["shared_genes"]: why.append("same gene " + ", ".join(o["shared_genes"]))
+                if o["same_cluster"]: why.append("same mechanism cluster")
+                if o["n_shared_features"]: why.append(f"{o['n_shared_features']} shared symptoms (e.g. {', '.join(o['top_shared_features'][:3])})")
+                with solara.Row(style={"align-items": "center"}):
+                    solara.Button(f"{other['label']} · score {x['score']:.2f}", on_click=lambda i=other["id"]: open_disease(i), text=True)
+                    badge("predicted")
+                    solara.Text("novel (no shared gene or strong symptom link)" if x["novel"] else "already supported by other evidence", style={"font-size": "12px"})
+                solara.Markdown("  They share: " + ("; ".join(why) or "nothing direct in this graph; the model is relying on indirect neighbours") + ".")
+            solara.Text("'They share' describes the graph, not the model's internal reasoning. A model-explanation method such as GNNExplainer would be needed for that.", style={"font-size": "11px", "color": "#64748b"})
+    solara.FigurePlotly(gnn_network_fig(sel), on_click=_gnn_click)
 
 
 @solara.component
@@ -497,10 +531,13 @@ def ot_lookup(sym):
 def PathView():
     s = solara.use_reactive(DISEASES[0]["id"])
     t = solara.use_reactive(next(n["id"] for n in DISEASES if "Parkinson" in n["label"]))
-    opts = [{"label": n["label"], "value": n["id"]} for n in DISEASES]
-    solara.Select("From", values=opts, value=s)
-    solara.Select("To", values=opts, value=t)
-    r = A.path(s.value, t.value)
+    ids = {n["label"]: n["id"] for n in DISEASES}
+    labs = list(ids)
+    ls = solara.use_reactive(DLAB[s.value])
+    lt = solara.use_reactive(DLAB[t.value])
+    solara.Select("From", values=labs, value=ls)
+    solara.Select("To", values=labs, value=lt)
+    r = A.path(ids[ls.value], ids[lt.value])
     if not r["supported"]:
         solara.Warning("No supported route in the loaded evidence. " + r.get("explanation", ""))
         return

@@ -160,12 +160,15 @@ def _watsonx(A, history, log, system=None):
 
 def _gemini(A, history, log, system=None):
     import httpx
-    key, model = _key("GEMINI_API_KEY") or _key("GOOGLE_API_KEY"), os.getenv("ATLAS_MODEL_CHAT_GEMINI", "gemini-2.0-flash")
+    key, model = _key("GEMINI_API_KEY") or _key("GOOGLE_API_KEY"), os.getenv("ATLAS_MODEL_CHAT_GEMINI", os.getenv("ATLAS_MODEL_REVIEW_GEMINI", "gemini-3.8-flash"))
     decl = [{"name": n, "description": d, "parameters": {"type": "OBJECT", "properties": {k: {"type": v.upper()} for k, v in p.items()}, **({"required": list(p)} if p else {})}} for n, d, p in TOOL_DEFS]
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]} for m in history]
     for _ in range(6):
-        r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", params={"key": key}, timeout=60,
-                       json={"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents, "tools": [{"functionDeclarations": decl}]})
+        for attempt in range(3):  # Gemini answers 503 when busy; wait and retry
+            r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", params={"key": key}, timeout=60,
+                           json={"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents, "tools": [{"functionDeclarations": decl}]})
+            if r.status_code not in (429, 500, 503) or attempt == 2: break
+            import time; time.sleep(2 * (attempt + 1))
         r.raise_for_status()
         parts = r.json()["candidates"][0]["content"].get("parts", [])
         calls = [p["functionCall"] for p in parts if "functionCall" in p]
@@ -259,4 +262,6 @@ def ask(A, history, mode="chat"):
         except Exception as e:
             notes.append(f"{prov} unavailable: {str(e)[:70]}")
     note = (f"AI model unavailable ({'; '.join(notes)}); answered from atlas data with a template instead.\n\n") if notes else ""
-    return note + _offline(A, history[-1]["content"], []), [], "template from atlas data (no AI model used)"
+    tlog = []
+    text = _offline(A, history[-1]["content"], tlog)
+    return note + text, tlog, "template from atlas data (no AI model used)"

@@ -193,3 +193,14 @@ def test_distinguishing_features_split_candidates():
     A = _atlas()
     r = A.distinguishing_features(["MONDO:0009265", "MONDO:0009266", "MONDO:0009267"])
     assert r["features"] and all(f["present_in"] and f["absent_in"] for f in r["features"])
+
+
+def test_lay_wording_reaches_clinical_terms():
+    r = _atlas().symptom_search("swollen belly and bone pain")
+    assert r["diseases"] and any("Gaucher" in d["label"] for d in r["diseases"][:8])
+
+
+def test_pair_overlap_describes_graph():
+    A = _atlas()
+    o = A.pair_overlap("MONDO:0009265", "MONDO:0009266")
+    assert "GBA1" in o["shared_genes"] and o["n_shared_features"] >= 0
