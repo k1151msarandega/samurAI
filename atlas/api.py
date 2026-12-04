@@ -277,6 +277,13 @@ def chat_status():
     return {"providers": chat.providers(), "hint": chat.setup_hint()}
 
 
+@r.get("/chat/diagnose")
+def chat_diagnose():
+    """Open /api/chat/diagnose in a browser to see, per AI provider, whether a real tool-calling round trip works and where it fails."""
+    from . import chat
+    return chat.diagnose(A)
+
+
 @r.post("/chat")
 def chat_post(body: dict = Body(...)):
     """{messages:[{role,content}], mode:'chat'|'symptoms'} -> {answer, how, tools}. Sync def: FastAPI runs it in a worker thread."""

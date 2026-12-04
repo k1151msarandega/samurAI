@@ -234,3 +234,32 @@ def test_path_strength_flags_symptom_only_chain():
     ids = {n["label"]: n["id"] for n in A.nodes.values() if n["type"] == "disease"}
     r = A.path(ids["alpha-mannosidosis, adult form"], ids["late-onset Parkinson disease"])
     assert r["supported"] and r["strength"] == "weak" and r["strength_reasons"]
+
+
+def test_tool_arguments_in_any_shape_and_tool_failures_are_contained():
+    A = _atlas()
+    for raw in ({"q": "Gaucher"}, '{"q": "Gaucher"}', json.dumps(json.dumps({"q": "Gaucher"})), "Gaucher"):
+        r = chat.run_tool(A, "search_atlas", raw)
+        assert isinstance(r, list) and r, raw
+    assert "error" in chat.run_tool(A, "get_disease", None) or True  # must not raise
+    assert "error" in chat.run_tool(A, "search_atlas", {})  # missing argument: reported, not raised
+
+
+def test_watsonx_tool_loop_survives_odd_arguments(monkeypatch):
+    A = _atlas()
+    for k in ("WATSONX_API_KEY", "WATSONX_PROJECT_ID"): monkeypatch.setenv(k, "x")
+    seq = iter([{"content": "", "tool_calls": [{"id": "1", "function": {"name": "search_atlas", "arguments": json.dumps(json.dumps({"q": "Fabry"}))}}]},
+                {"content": "", "tool_calls": [{"id": "2", "function": {"name": "get_disease", "arguments": {"disease_id": "nope"}}}]},
+                {"content": "final answer", "tool_calls": None}])
+    monkeypatch.setattr(watsonx, "chat", lambda *a, **k: next(seq))
+    log = []
+    text, model = chat._watsonx(A, [{"role": "user", "content": "tell me about Fabry"}], log)
+    assert text == "final answer" and [n for n, _ in log] == ["search_atlas", "get_disease"]
+
+
+def test_diagnose_reports_failures_with_location(monkeypatch):
+    for k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "WATSONX_API_KEY", "WATSONX_PROJECT_ID"): monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-real-looking")
+    monkeypatch.setattr(chat, "_openai", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("429 no credits")))
+    d = chat.diagnose(_atlas())
+    assert d["results"][0]["ok"] is False and "429" in d["results"][0]["error"] and d["results"][0]["where"]

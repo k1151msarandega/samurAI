@@ -33,7 +33,26 @@ TOOL_DEFS = [
 ]
 
 
+def _coerce_args(a):
+    """Models send tool arguments as a dict, a JSON string, a JSON string inside a JSON string, or a bare value. Always return a dict."""
+    for _ in range(3):
+        if isinstance(a, dict): return a
+        if isinstance(a, (str, bytes)):
+            try: a = json.loads(a)
+            except ValueError: return {"q": a if isinstance(a, str) else a.decode("utf-8", "replace"), "disease_id": a if isinstance(a, str) else ""}
+        else: break
+    return {}
+
+
 def run_tool(A, name, a):
+    """Run an atlas tool. Never raises: a failing tool returns {'error': ...} so the model can recover, instead of failing the whole answer."""
+    try:
+        return _run_tool(A, name, _coerce_args(a))
+    except Exception as e:
+        return {"error": f"tool {name} failed ({type(e).__name__}: {str(e)[:100]}). Try different arguments or answer without it."}
+
+
+def _run_tool(A, name, a):
     def brief(x): return {k: x[k] for k in ("id", "label", "type", "cluster") if k in x}
     if name == "search_atlas": return [dict(brief(r), score=r["score"]) for r in A.search(a["q"], None, 8)]
     if name == "search_symptoms": return A.symptom_search(a["q"], 8)
@@ -155,10 +174,7 @@ def _watsonx(A, history, log, system=None):
             return m["content"], watsonx.model()
         msgs.append({"role": "assistant", "tool_calls": m["tool_calls"]})
         for t in m["tool_calls"]:
-            try:
-                args = json.loads(t["function"].get("arguments") or "{}")
-            except ValueError:
-                args = {}
+            args = _coerce_args(t["function"].get("arguments") or "{}")
             out = run_tool(A, t["function"]["name"], args); log.append((t["function"]["name"], args))
             msgs.append({"role": "tool", "tool_call_id": t["id"], "content": _trim(out)})
     return "I could not finish gathering the evidence. Please try a narrower question.", watsonx.model()
@@ -293,8 +309,26 @@ def ask(A, history, mode="chat"):
             prefix = f"_({'; '.join(notes)}, so this answer came from {prov}.)_\n\n" if notes else ""
             return urgent + prefix + text, log, f"{prov}:{model} (tools called: {len(log)})"
         except Exception as e:
-            notes.append(f"{prov} unavailable: {str(e)[:70]}")
+            import traceback
+            fr = traceback.extract_tb(e.__traceback__)[-1]
+            notes.append(f"{prov} unavailable: {type(e).__name__}: {str(e)[:70]} [{os.path.basename(fr.filename)}:{fr.lineno}]")
     note = (f"AI model unavailable ({'; '.join(notes)}); answered from atlas data with a template instead.\n\n") if notes else ""
     tlog = []
     text = _offline(A, history[-1]["content"], tlog)
     return urgent + note + text, tlog, "template from atlas data (no AI model used)"
+
+
+def diagnose(A):
+    """Make one tiny real call to each configured provider and report what happened (costs a few tokens each). For finding out why the AI is not answering."""
+    import time, traceback
+    fns = {"watsonx": _watsonx, "openai": _openai, "gemini": _gemini}
+    out = []
+    for prov in providers():
+        t0, log = time.time(), []
+        try:
+            text, model = fns[prov](A, [{"role": "user", "content": "Which disease is the gene GBA1 linked to? Use a tool, then answer in one sentence."}], log, SYSTEM)
+            out.append({"provider": prov, "ok": True, "model": model, "tools_called": [n for n, _ in log], "sample": text[:160], "seconds": round(time.time() - t0, 1)})
+        except Exception as e:
+            fr = traceback.extract_tb(e.__traceback__)[-1]
+            out.append({"provider": prov, "ok": False, "error": f"{type(e).__name__}: {str(e)[:300]}", "where": f"{os.path.basename(fr.filename)}:{fr.lineno}", "seconds": round(time.time() - t0, 1)})
+    return {"configured": providers(), "hint": setup_hint(), "results": out}
