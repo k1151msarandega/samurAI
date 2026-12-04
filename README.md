@@ -116,3 +116,27 @@ New engine routes: `/search/symptoms` · `/disease/{id}/site-stats` · `/target/
   Measured over 5 random splits: **GNN AUC 0.70 +/- 0.17 vs phenotype-similarity baseline 0.81 +/- 0.08**. On this small graph (111 gene->disease links, ~11 test links per split) the simple baseline is the better predictor, so GNN output is shown only as a labelled hypothesis (`predicted`). More data (Reactome, ClinVar, PrimeKG) is the way to change that; do not claim otherwise until `scripts/gnn_report.py` says so.
   Predicted-edge scores are percentile ranks among disease pairs, not probabilities.
 - `python scripts/apply_gnn.py` merges new predictions into an existing graph.json without rebuilding.
+
+
+## Web UI (React + Vite, served by the same FastAPI process)
+```bash
+# develop: two terminals
+uvicorn atlas.api:app --port 8000          # engine
+cd web && npm install && npm run dev       # http://localhost:5173, proxies /api to :8000
+
+# production: one process, one port
+cd web && npm run build                    # -> web/dist
+uvicorn atlas.api:app --port 8000          # serves the API (/api/* and the original routes) and the built app (/)
+docker build -t atlas . && docker run -p 8080:7860 atlas   # multi-stage: Node builds web/, Python serves everything on $PORT
+```
+Pages (hash routes, so no server config is needed): `#/` home · `#/disease/<id>` · `#/explore/{clusters,mechanisms,path,predicted}` · `#/ask` · `#/evidence` · `#/search?q=` · `#/gene/<symbol>`.
+Routes added for it: `/api/meta` · `/api/diseases` · `/api/disease/{id}/page` · `/api/disease/{id}/live` · `/api/clusters/{id}/matrix` · `/api/network` · `/api/gnn` · `/api/pair` · `POST /api/chat` · `/api/chat/status`.
+### Design
+Follows the challenge brief: low ink, high signal; one global search; progressive reveal; every edge explained (source, relationship type, confidence).
+- **Cluster view** (`#/explore/clusters`): mechanism clusters left, network centre (node size = centrality, dashed lines = bridges between clusters), selected-disease panel right.
+- **Three questions** on the home page: who shares our characteristics, what useful work exists, what to do together next.
+- **Viewing as** (header): patient-group leader, newly diagnosed patient/family, biotech scout, researcher. It reorders and re-emphasises the sections of a disease page; it never hides evidence.
+- Colour carries meaning only: evidence type (always paired with a dash pattern) and mechanism group. Figures have captions with sources and a data-table toggle.
+- Where nothing is supported, the page says so. Fields the data does not hold (key investigators, funders, trial sites) show as "not loaded".
+
+The Solara UI in `ui/` still works locally (`solara run ui/app.py`) but is no longer in the Docker image.

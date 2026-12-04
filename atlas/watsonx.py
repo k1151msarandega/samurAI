@@ -33,8 +33,47 @@ def base_url():
     return (_env("WATSONX_URL") or "https://us-south.ml.cloud.ibm.com").rstrip("/")
 
 
+_found = {}  # model id discovered from your region's catalogue when the configured one is not available
+
+
 def model():
-    return _env("ATLAS_MODEL_GRANITE") or "ibm/granite-3-3-8b-instruct"
+    return _found.get("id") or _env("ATLAS_MODEL_GRANITE") or "ibm/granite-3-3-8b-instruct"
+
+
+def _get(url, headers, timeout=40):
+    """GET returning parsed JSON. Overridden in tests."""
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def pick_granite(specs):
+    """Best Granite chat model from a foundation_model_specs list: chat-capable, not withdrawn, newest version, smaller sizes first (faster)."""
+    import re
+    best = None
+    for sp in specs:
+        mid = sp.get("model_id", "")
+        if "granite" not in mid or "guardian" in mid or "vision" in mid or "embedding" in mid or "code" in mid: continue
+        if any(l.get("id") == "withdrawn" for l in sp.get("lifecycle", [])): continue
+        fn = {f.get("id") for f in sp.get("functions", [])}
+        if fn and "text_chat" not in fn: continue
+        ver = []
+        for t in mid.split("granite-")[-1].split("-"):
+            if not t.isdigit(): break
+            ver.append(int(t))
+        ver = tuple(ver) or (0,)
+        size = int((re.findall(r"(\d+)b", mid) or ["99"])[0])
+        key = (ver, -size)
+        if best is None or key > best[0]: best = (key, mid)
+    return best[1] if best else None
+
+
+def discover():
+    """Ask watsonx which models this project/region offers and remember the best Granite. Returns its id or None."""
+    h = {"Authorization": f"Bearer {token()}", "Accept": "application/json"}
+    specs = _get(f"{base_url()}/ml/v1/foundation_model_specs?version={version()}&limit=200", h).get("resources", [])
+    mid = pick_granite(specs)
+    if mid: _found["id"] = mid
+    return mid
 
 
 def version():
@@ -100,7 +139,21 @@ def chat(messages, tools=None, max_tokens=900, temperature=0.0):
     """messages: [{'role','content'(str)}] (+ assistant tool_calls / role=tool). Returns the assistant message dict:
     {'content': str, 'tool_calls': [{'id','function':{'name','arguments'}}] or None}."""
     try:
-        r = _call(messages, tools, max_tokens, temperature)
+        try:
+            r = _call(messages, tools, max_tokens, temperature)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")
+            if e.code == 404 and "model" in body.lower() and not _found:
+                try:
+                    found = discover()
+                except Exception:
+                    found = None
+                if not found:
+                    raise RuntimeError(f"watsonx HTTP 404: model '{model()}' is not available in your region and none could be found: {body[:200]}") from None
+                r = _call(messages, tools, max_tokens, temperature)
+            else:
+                e.read = lambda b=body.encode(): b
+                raise
     except urllib.error.HTTPError as e:
         if e.code in (400, 422) and any(m.get("role") == "tool" for m in messages):
             r = _call(_flatten(messages), None, max_tokens, temperature)

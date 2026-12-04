@@ -204,3 +204,33 @@ def test_pair_overlap_describes_graph():
     A = _atlas()
     o = A.pair_overlap("MONDO:0009265", "MONDO:0009266")
     assert "GBA1" in o["shared_genes"] and o["n_shared_features"] >= 0
+
+
+def test_watsonx_discovers_model_when_configured_one_missing(monkeypatch):
+    calls = []
+    def post(url, body, headers, timeout=90):
+        calls.append(body["model_id"])
+        if body["model_id"] == "ibm/granite-3-3-8b-instruct":
+            raise urllib.error.HTTPError(url, 404, "nf", {}, io.BytesIO(b'{"errors":[{"code":"model_not_supported","message":"Model was not found"}]}'))
+        return reply("ok")
+    monkeypatch.setattr(watsonx, "_post", post); watsonx._found.clear()
+    monkeypatch.setattr(watsonx, "_get", lambda url, h, timeout=40: {"resources": [{"model_id": "ibm/granite-3-8b-instruct", "functions": [{"id": "text_chat"}]}, {"model_id": "ibm/granite-guardian-3-8b"}]})
+    r = watsonx.chat([{"role": "user", "content": "hi"}])
+    assert r["content"] == "ok" and calls == ["ibm/granite-3-3-8b-instruct", "ibm/granite-3-8b-instruct"] and watsonx.model() == "ibm/granite-3-8b-instruct"
+    watsonx._found.clear()
+
+
+def test_emergency_notice_and_typo_tolerance(monkeypatch):
+    for k in ("WATSONX_API_KEY", "WATSONX_PROJECT_ID"): monkeypatch.delenv(k, raising=False)
+    A = _atlas()
+    text, _, _ = chat.ask(A, [{"role": "user", "content": "vommiting blood."}])
+    assert text.startswith("⚠️") and "emergency" in text
+    r = A.symptom_search("vommiting")
+    assert r["diseases"] and any("vomit" in " ".join(d["matched_features"]).lower() for d in r["diseases"])
+
+
+def test_path_strength_flags_symptom_only_chain():
+    A = _atlas()
+    ids = {n["label"]: n["id"] for n in A.nodes.values() if n["type"] == "disease"}
+    r = A.path(ids["alpha-mannosidosis, adult form"], ids["late-onset Parkinson disease"])
+    assert r["supported"] and r["strength"] == "weak" and r["strength_reasons"]

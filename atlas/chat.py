@@ -85,6 +85,12 @@ def provider():
     return "openai" if _key("OPENAI_API_KEY") else "gemini" if (_key("GEMINI_API_KEY") or _key("GOOGLE_API_KEY")) else None
 
 
+RED_FLAGS = re.compile(r"v[oa]m+i?t\w*\s+(up\s+)?blood|blood\s+in\s+(the\s+)?(vomit|stool|poop)|hematemesis|cough\w*\s+(up\s+)?blood|can'?t\s+breathe|cannot\s+breathe|trouble\s+breathing|not\s+breathing|"
+                       r"blue\s+(lips|skin)|unresponsive|won'?t\s+wake|can'?t\s+(be\s+)?wake|seizure\w*\s+(that\s+)?(won'?t\s+stop|lasting|more\s+than)|chest\s+pain|stroke|suicid|kill\s+myself|overdos", re.I)
+URGENT = ("⚠️ **This may be an emergency.** If this is happening now, call your local emergency number or go to the nearest emergency department. "
+          "This atlas is a research information tool and cannot help in an emergency. If you are thinking about harming yourself, contact local emergency services or a crisis line (in the US, call or text 988).\n\n")
+
+
 def providers():
     """Providers that have credentials, in the order tried: IBM watsonx first, then OpenAI, then Gemini."""
     from . import watsonx
@@ -158,9 +164,29 @@ def _watsonx(A, history, log, system=None):
     return "I could not finish gathering the evidence. Please try a narrower question.", watsonx.model()
 
 
+_gem_found = []
+
+
+def _gemini_pick(key):
+    """Newest stable-looking Gemini 'flash' model your key can call, from Google's own model list (None if the list call fails)."""
+    import httpx
+    try:
+        ms = httpx.get("https://generativelanguage.googleapis.com/v1beta/models", params={"key": key, "pageSize": 200}, timeout=30).json().get("models", [])
+    except Exception:
+        return None
+    best = None
+    for m in ms:
+        n = m.get("name", "").split("/")[-1]
+        if "generateContent" not in m.get("supportedGenerationMethods", []) or "flash" not in n: continue
+        if any(x in n for x in ("preview", "exp", "lite", "image", "tts", "thinking", "live", "audio")): continue
+        v = tuple(int(x) for x in re.findall(r"\d+", n.split("flash")[0])[:2]) or (0,)
+        if best is None or v > best[0]: best = (v, n)
+    return best[1] if best else None
+
+
 def _gemini(A, history, log, system=None):
     import httpx
-    key, model = _key("GEMINI_API_KEY") or _key("GOOGLE_API_KEY"), os.getenv("ATLAS_MODEL_CHAT_GEMINI", os.getenv("ATLAS_MODEL_REVIEW_GEMINI", "gemini-3.8-flash"))
+    key, model = _key("GEMINI_API_KEY") or _key("GOOGLE_API_KEY"), (_gem_found[0] if _gem_found else None) or os.getenv("ATLAS_MODEL_CHAT_GEMINI", os.getenv("ATLAS_MODEL_REVIEW_GEMINI", "gemini-3.8-flash"))
     decl = [{"name": n, "description": d, "parameters": {"type": "OBJECT", "properties": {k: {"type": v.upper()} for k, v in p.items()}, **({"required": list(p)} if p else {})}} for n, d, p in TOOL_DEFS]
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]} for m in history]
     for _ in range(6):
@@ -169,6 +195,12 @@ def _gemini(A, history, log, system=None):
                            json={"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents, "tools": [{"functionDeclarations": decl}]})
             if r.status_code not in (429, 500, 503) or attempt == 2: break
             import time; time.sleep(2 * (attempt + 1))
+        if r.status_code in (404, 503) and not _gem_found:
+            alt = _gemini_pick(key)
+            if alt and alt != model:
+                _gem_found.append(alt); model = alt
+                r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", params={"key": key}, timeout=60,
+                               json={"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents, "tools": [{"functionDeclarations": decl}]})
         r.raise_for_status()
         parts = r.json()["candidates"][0]["content"].get("parts", [])
         calls = [p["functionCall"] for p in parts if "functionCall" in p]
@@ -228,7 +260,7 @@ def _offline(A, text, log):
     if not d:
         r = call("search_symptoms", q=text)
         if r["diseases"]:
-            return "Conditions in this atlas whose annotations mention these features (not a diagnosis):\n" + "\n".join(f"- {x['label']} (mentions: {', '.join(x['matched_features'])})" for x in r["diseases"][:6]) + "\n\nNext step: bring this list to a clinician or genetics specialist."
+            return ("(Weak match: only loose single words matched.)\n" if r.get("weak_match") else "") + "Conditions in this atlas whose annotations mention these features (not a diagnosis):\n" + "\n".join(f"- {x['label']} (mentions: {', '.join(x['matched_features'])})" for x in r["diseases"][:6]) + "\n\nNext step: bring this list to a clinician or genetics specialist."
         return "I couldn't match that to a disease, gene or feature in this atlas (107 lysosomal diseases). Try a gene symbol like GBA1, a disease name, or describe a feature such as *enlarged spleen*."
     did = d["id"]
     if re.search(r"trial|enroll|site", low):
@@ -249,6 +281,7 @@ def _offline(A, text, log):
 def ask(A, history, mode="chat"):
     """history: [{'role':'user'|'assistant','content':str}]. mode 'symptoms' uses the symptom-dialogue prompt.
     Tries each configured provider in turn (IBM, OpenAI, Gemini); one failing (e.g. no credits) does not stop the next. Returns (answer, tool_log, how)."""
+    urgent = URGENT if RED_FLAGS.search(history[-1]["content"]) else ""
     provs, notes = providers(), []
     system = SYMPTOM_SYSTEM if mode == "symptoms" else SYSTEM
     if provs and not _budget_ok():
@@ -258,10 +291,10 @@ def ask(A, history, mode="chat"):
         try:
             text, model = {"watsonx": _watsonx, "openai": _openai, "gemini": _gemini}[prov](A, history, log, system)
             prefix = f"_({'; '.join(notes)}, so this answer came from {prov}.)_\n\n" if notes else ""
-            return prefix + text, log, f"{prov}:{model} (tools called: {len(log)})"
+            return urgent + prefix + text, log, f"{prov}:{model} (tools called: {len(log)})"
         except Exception as e:
             notes.append(f"{prov} unavailable: {str(e)[:70]}")
     note = (f"AI model unavailable ({'; '.join(notes)}); answered from atlas data with a template instead.\n\n") if notes else ""
     tlog = []
     text = _offline(A, history[-1]["content"], tlog)
-    return note + text, tlog, "template from atlas data (no AI model used)"
+    return urgent + note + text, tlog, "template from atlas data (no AI model used)"

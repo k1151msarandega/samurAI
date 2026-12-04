@@ -220,7 +220,21 @@ def SitesPanel(did):
     solara.Select("Your country (not stored anywhere)", values=[""] + names, value=country)
     st = A.site_stats(did)
     if not st["total_sites"]:
-        not_loaded("ClinicalTrials.gov sites for this disease (run scripts/ingest_remote.py)")
+        lv = live_lookup.value[1] if live_lookup.value and live_lookup.value[0] == did else None
+        if lv and lv["trials"].get("ok") and lv["trials"].get("items"):
+            mine = country.value
+            items = lv["trials"]["items"] + (lv["upcoming_trials"].get("items") or [] if lv["upcoming_trials"].get("ok") else [])
+            seen, rows = set(), []
+            for i in items:
+                if i["nct"] in seen: continue
+                seen.add(i["nct"]); rows.append({"trial": i["nct"], "title": i["title"][:80], "status": i["status"], "countries": ", ".join(i["countries"]) or "not listed"})
+            solara.Markdown(f"Live from ClinicalTrials.gov (retrieved {lv['trials']['retrieved']}): countries each trial lists. City-level sites and distances need the saved ingest (weekly refresh).")
+            if mine:
+                near = [r for r in rows if mine in r["countries"]]
+                (solara.Success if near else solara.Warning)(f"{len(near)} of these {len(rows)} trial(s) list {mine}." + ("" if near else " None list your country: that is not the same as none being possible. Ask the sponsor or a patient group about remote or travel options."))
+            solara.DataFrame(pd.DataFrame(rows))
+            return
+        not_loaded("trial sites for this disease. Press 'Check for new research now' above for a live list by country, or run the weekly data refresh for full city-level sites")
         return
     r = A.sites(did, country.value or None)
     if r.get("gap"):
@@ -321,7 +335,15 @@ def Disease():
         for s in a["next_steps"]:
             solara.Markdown("- " + s["step"] + ("\n  - Verify: " + "; ".join(s["verify"]) if s.get("verify") else ""))
     with solara.Details("Gaps: what is not known yet", expand=True):
+        lv = live_lookup.value[1] if live_lookup.value and live_lookup.value[0] == did else None
+        if lv and lv["trials"].get("ok"):
+            solara.Info(f"Live lookup (retrieved {lv['trials']['retrieved']}) found {lv['trials'].get('total')} active trial(s) and {(lv['papers'] or {}).get('total', 'an unknown number of')} paper(s) in the last year. "
+                        "The gaps below describe the saved copy of the atlas, which the weekly refresh has not filled yet.")
         for g in a["gaps"]:
+            if g.startswith("No trials loaded"):
+                g = "Saved atlas copy: no trials ingested for this disease yet. Press the button in 'Live research' above to look them up right now."
+            elif g.startswith("Literature evidence not loaded"):
+                g = "Saved literature evidence is not loaded, so links in this atlas rest on HPO annotations and curated pathways. The live panel lists new papers, but they are not read or linked into the graph."
             solara.Markdown("- " + g)
 
     with solara.Details("Connections and the evidence behind them"):
@@ -541,14 +563,19 @@ def PathView():
     if not r["supported"]:
         solara.Warning("No supported route in the loaded evidence. " + r.get("explanation", ""))
         return
+    why = " Reasons: " + "; ".join(r["strength_reasons"]) + "." if r["strength_reasons"] else ""
+    if r["strength"] == "weak":
+        solara.Warning("**Weak route: probably coincidence, not a real relationship.** Each step below is a real annotation, but the chain as a whole is not evidence that these two conditions are related." + why)
+    elif r["strength"] == "moderate":
+        solara.Info("Moderate route: a hypothesis worth checking, not a finding." + why)
+    else:
+        solara.Success("Short route through a shared gene or mechanism. Still a lead to verify with a clinician or researcher, not a conclusion.")
     solara.Markdown("**Route:** " + " → ".join(n["label"] for n in r["nodes"]))
     for e in r["edges"]:
         with solara.Row(style={"align-items": "center"}):
             badge(e["evidence_type"], e["confidence"])
             solara.Text(e["type"].replace("_", " "))
         solara.Markdown(e.get("explanation", ""))
-    if any(e["evidence_type"] in ("inferred", "predicted") for e in r["edges"]):
-        solara.Warning("This route contains an inferred link: treat it as a hypothesis.")
 
 
 @solara.lab.task

@@ -218,12 +218,20 @@ class Atlas:
         if not qn:
             return {"query": q, "matched_phenotypes": [], "diseases": []}
         terms = [t for t in re.split(r"[,;]| and ", q.lower()) if norm(t)] or [q]
-        hits = {}
+        hits, weak = {}, False
+        vocab = self._vocab()
         for t in terms:
             t = t.strip()
             variants = [t] + ([t[:-1]] if t.endswith('s') and len(t) > 4 else []) + [x for k, v in LAY.items() if k in t for x in v.split('|')]
-            if not any(self.search(v, ["phenotype"], 1) for v in variants):  # last resort: any single word
-                variants += [w for w in norm(t).split() if len(w) > 4 and w not in GENERIC]
+            if not any(self.search(v, ["phenotype"], 1) for v in variants):  # spelling slips first, then (weak) any single word
+                import difflib
+                fixed = [difflib.get_close_matches(w, vocab, n=1, cutoff=0.82) for w in norm(t).split() if len(w) > 4 and w not in GENERIC and w not in vocab]
+                fixed = [f[0] for f in fixed if f]
+                if fixed:
+                    variants += fixed
+                else:
+                    variants += [w for w in norm(t).split() if len(w) > 4 and w not in GENERIC]
+                    weak = True
             for v in variants:
                 for r in self.search(v, ["phenotype"], 8):
                     hits[r["id"]] = r
@@ -235,10 +243,15 @@ class Atlas:
                 s_["score"] += ic * (0.5 + e["confidence"])
                 s_["matched"].append(self.nodes[pid]["label"])
         ranked = sorted(scores.items(), key=lambda kv: -kv[1]["score"])[:limit]
-        return {"query": q,
-                "notice": "Conditions in this atlas whose research annotations mention these features. Not a diagnosis.",
+        return {"query": q, "weak_match": weak,
+                "notice": "Conditions in this atlas whose research annotations mention these features. Not a diagnosis." + (" These matched on single loose words only, so treat them as weak." if weak else ""),
                 "matched_phenotypes": [self.brief(self.nodes[p]) for p in hits],
                 "diseases": [{**self.brief(self.nodes[d]), "relevance": round(v["score"], 2), "matched_features": sorted(set(v["matched"]))} for d, v in ranked]}
+
+    def _vocab(self):
+        if not hasattr(self, "_vocab_cache"):
+            self._vocab_cache = sorted({w for n in self.nodes.values() if n["type"] == "phenotype" for w in norm(n["label"]).split() if len(w) > 4})
+        return self._vocab_cache
 
     def pair_overlap(self, a, b, limit=5):
         """What two diseases visibly share in this graph (genes, cluster, most specific shared features). This describes the graph, not the model's internal reasoning."""
@@ -384,7 +397,16 @@ class Atlas:
         except (nx.NetworkXNoPath, nx.NodeNotFound):
             return {"supported": False, "explanation": f"No path between {self.lab(a)} and {self.lab(b)} in the loaded evidence. Sources searched: {', '.join(self.meta['sources_loaded'])}. Not searched: {', '.join(self.meta['sources_not_loaded']) or 'none'}."}
         es = [self.edges[self.G[u][v]["eid"]] for u, v in zip(p, p[1:])]
-        return {"supported": True, "nodes": [self.brief(self.nodes[i]) for i in p], "edges": [self.edge_out(e) for e in es],
+        mid = [self.nodes[i] for i in p[1:-1]]
+        feats = [n for n in mid if n["type"] == "phenotype"]
+        has_core = any(n["type"] in ("gene", "mechanism") for n in mid)
+        reasons = []
+        if len(es) >= 3: reasons.append(f"{len(es)} hops long: every extra hop makes a link more likely to be coincidence")
+        common = [n["label"] for n in feats if n.get("ic", 99) < 9]
+        if feats and not has_core: reasons.append("it passes only through shared symptoms, not a shared gene or mechanism; " + ("common ones (" + ", ".join(common) + ") link almost any two diseases" if common else "symptom overlap alone does not show a shared cause"))
+        if any(e["evidence_type"] in ("inferred", "predicted", "text_matched", "extracted") for e in es): reasons.append("it includes a link that is a hypothesis")
+        strength = "strong" if (len(es) <= 2 and has_core and not reasons) else "weak" if (len(es) >= 3 or (feats and not has_core)) else "moderate"
+        return {"supported": True, "strength": strength, "strength_reasons": reasons, "nodes": [self.brief(self.nodes[i]) for i in p], "edges": [self.edge_out(e) for e in es],
                 "weakest_confidence": min(e["confidence"] for e in es),
                 "contains_inferred_link": any(e["evidence_type"] in ("inferred", "extracted", "text_matched") for e in es)}
 
