@@ -41,14 +41,15 @@ def names_for(node):
     return out
 
 
-def trials(name, n=10, status=ACTIVE):
+def trials(name, n=10, status=ACTIVE, country=None):
     """Trials for a condition, most recently updated first. 'upcoming' = NOT_YET_RECRUITING."""
     def go():
-        q = {"query.cond": name, "filter.overallStatus": status, "pageSize": n, "sort": "LastUpdatePostDate:desc", "countTotal": "true"}
+        q = {**({"query.cond": name} if name else {}), "filter.overallStatus": status, "pageSize": n, "sort": "LastUpdatePostDate:desc", "countTotal": "true"}
+        if country: q["query.locn"] = country
         data = json.loads(_get("https://clinicaltrials.gov/api/v2/studies?" + urllib.parse.urlencode(q)))
         return {"total": data.get("totalCount"), "items": [parse_study(s) for s in data.get("studies", [])],
                 "url": "https://clinicaltrials.gov/search?" + urllib.parse.urlencode({"cond": name})}
-    return _cached(("ct", name, n, status), go)
+    return _cached(("ct", name, n, status, country), go)
 
 
 def parse_study(s):

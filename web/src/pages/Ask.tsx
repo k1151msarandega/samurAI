@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { J, post, useGet } from "../lib/api";
 import { IconSend } from "../components/ui";
+import { ROLES, chosenRole, useRole } from "../lib/persona";
 
 type Msg = { role: "user" | "assistant"; content: string; how?: string; tools?: string[] };
 type Mode = "chat" | "symptoms";
@@ -22,6 +23,7 @@ export default function Ask({ initial }: { initial: string }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const status = useGet<J>("/chat/status");
+  const role = useRole(); const picked = chosenRole();
   const end = useRef<HTMLDivElement>(null);
   const sent = useRef("");
   const list = msgs[mode];
@@ -31,7 +33,7 @@ export default function Ask({ initial }: { initial: string }) {
     const hist = [...msgs[m], { role: "user", content: t } as Msg];
     setMsgs((x) => ({ ...x, [m]: hist })); setText(""); setBusy(true);
     try {
-      const r = await post("/chat", { mode: m, messages: hist.map(({ role, content }) => ({ role, content })) });
+      const r = await post("/chat", { mode: m, role: chosenRole(), messages: hist.map(({ role, content }) => ({ role, content })) });
       setMsgs((x) => ({ ...x, [m]: [...hist, { role: "assistant", content: r.answer, how: r.how, tools: r.tools }] }));
     } catch (e) {
       setMsgs((x) => ({ ...x, [m]: [...hist, { role: "assistant", content: `Sorry, I couldn't get an answer just now (${(e as Error).message}). Nothing was lost; you can try again.` }] }));
@@ -53,6 +55,7 @@ export default function Ask({ initial }: { initial: string }) {
             <h1 style={{ fontSize: "2.2rem", marginBottom: 12 }}>Ask in your own words.</h1>
             <p className="small muted">It looks things up in the atlas before it answers, and says which evidence type backs each connection. It never diagnoses.</p>
           </div>
+          <p className="small muted" role="status">{picked ? <>Answers are tuned for <b>{ROLES[role].label}</b>. Change it with “Viewing as” at the top right.</> : <>Answers use plain language. Pick who you are with “Viewing as” at the top right to tune them.</>}</p>
           <div className="seg" role="group" aria-label="Mode">
             <button type="button" aria-pressed={mode === "chat"} onClick={() => setMode("chat")}>Ask a question</button>
             <button type="button" aria-pressed={mode === "symptoms"} onClick={() => setMode("symptoms")}>Describe symptoms</button>

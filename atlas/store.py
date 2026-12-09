@@ -146,6 +146,28 @@ class Atlas:
                 best[nid] = {**self.brief(n), "score": sc, "matched_on": field, "matched_text": raw}
         return sorted(best.values(), key=lambda r: -r["score"])[:limit]
 
+    def did_you_mean(self, q, limit=5):
+        """Spelling-tolerant fallback for names: fix each word of q against the words used in disease, gene, mechanism names and synonyms, then search again.
+        Returns {'corrected': str, 'results': [...]} or None when nothing sensible is found."""
+        import difflib
+        if not hasattr(self, "_name_vocab"):
+            self._name_vocab = sorted({w for text, nid, field, raw in self.index if self.nodes[nid]["type"] in ("disease", "gene", "mechanism") for w in text.split() if len(w) >= 4 and not w.isdigit()})
+        words = norm(q).split()
+        if not words:
+            return None
+        fixed, changed = [], False
+        for w in words:
+            if len(w) < 4 or w in GENERIC or w in self._name_vocab:
+                fixed.append(w); continue
+            m = difflib.get_close_matches(w, self._name_vocab, n=1, cutoff=0.78)
+            if m: fixed.append(m[0]); changed = True
+            else: fixed.append(w)
+        corrected = " ".join(fixed)
+        if not changed:
+            return None
+        res = [r for r in self.search(corrected, ["disease", "gene", "mechanism"], limit)]
+        return {"corrected": corrected, "results": res} if res else None
+
     def resolve(self, text, types=None):
         r = self.search(text, types, 1)
         return r[0]["id"] if r and r[0]["score"] >= 100 else None

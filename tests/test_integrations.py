@@ -263,3 +263,72 @@ def test_diagnose_reports_failures_with_location(monkeypatch):
     monkeypatch.setattr(chat, "_openai", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("429 no credits")))
     d = chat.diagnose(_atlas())
     assert d["results"][0]["ok"] is False and "429" in d["results"][0]["error"] and d["results"][0]["where"]
+
+
+def test_grounding_guard_flags_invented_specifics():
+    seen = ['{"genes": ["GAA"], "url": "https://www.worldpompe.org", "nct": "NCT00000001"}']
+    good = "GAA is linked (https://www.worldpompe.org), trial NCT00000001."
+    assert chat.grounding_notes(good, seen) == ""
+    bad = chat.grounding_notes("Also SLC15A2 and NCT99999999 and https://made-up.example.org/x", seen)
+    assert "SLC15A2" in bad and "NCT99999999" in bad and "made-up.example.org" in bad
+
+
+def test_trial_site_tool_falls_back_to_live_and_filters_country(monkeypatch):
+    from atlas import live
+    seen_q = []
+    def fake(url, timeout=25):
+        seen_q.append(url)
+        return json.dumps({"studies": [{"protocolSection": {"identificationModule": {"nctId": "NCT00000002", "briefTitle": "Fabry study"}, "statusModule": {"overallStatus": "RECRUITING"},
+                                        "contactsLocationsModule": {"locations": [{"country": "South Africa"}]}}}], "totalCount": 1})
+    live._cache.clear(); monkeypatch.setattr(live, "_get", fake)
+    A = _atlas(); fabry = next(n["id"] for n in A.nodes.values() if n["type"] == "disease" and n["label"].lower().startswith("fabry"))
+    r = chat.run_tool(A, "find_trial_sites", {"disease_id": fabry, "country": "Zimbabwe"})
+    assert r["active"]["trials"][0]["nct"] == "NCT00000002" and "LIVE" in r["note"] and any("query.locn=Zimbabwe" in u for u in seen_q)
+    r2 = chat.run_tool(A, "search_live_trials", {"condition": "Wilson disease"})
+    assert r2["condition"] == "Wilson disease" and r2["active"]["ok"]
+
+
+def test_bridges_tool_and_forced_final_answer(monkeypatch):
+    A = _atlas()
+    assert chat.run_tool(A, "list_bridges", {})["bridges"]
+    for k in ("WATSONX_API_KEY", "WATSONX_PROJECT_ID"): monkeypatch.setenv(k, "x")
+    n = {"i": 0}
+    def fake(msgs, tools=None, **k):
+        if tools is None: return {"content": "forced final", "tool_calls": None}
+        n["i"] += 1
+        return {"content": "", "tool_calls": [{"id": str(n["i"]), "function": {"name": "list_mechanisms", "arguments": "{}"}}]}
+    monkeypatch.setattr(watsonx, "chat", fake)
+    text, _ = chat._watsonx(A, [{"role": "user", "content": "x"}], [])
+    assert text == "forced final" and n["i"] == 8
+
+
+def test_did_you_mean_fixes_misspelled_names_and_tool_uses_it():
+    A = _atlas()
+    d = A.did_you_mean("Gacher")
+    assert d and "gaucher" in d["corrected"] and any("Gaucher" in r["label"] for r in d["results"])
+    assert A.did_you_mean("zzzxqv") is None
+    r = chat.run_tool(A, "search_atlas", {"q": "Gacher disease"})
+    assert r["did_you_mean"] == "gaucher disease" and r["results_for_correction"]
+    assert chat.run_tool(A, "search_atlas", {"q": "Gaucher"})[0]["label"].startswith("Gaucher")
+
+
+def test_live_trials_by_country_without_condition(monkeypatch):
+    from atlas import live
+    urls = []
+    monkeypatch.setattr(live, "_get", lambda url, timeout=25: urls.append(url) or json.dumps({"studies": [], "totalCount": 0}))
+    live._cache.clear()
+    r = chat.run_tool(_atlas(), "search_live_trials", {"condition": "", "country": "Zimbabwe"})
+    assert r["active"]["ok"] and "query.locn=Zimbabwe" in urls[0] and "query.cond" not in urls[0]
+    assert "error" in chat.run_tool(_atlas(), "search_live_trials", {"condition": "", "country": ""})
+
+
+def test_role_changes_style_only_and_unknown_role_is_ignored(monkeypatch):
+    for k in ("OPENAI_API_KEY", "GEMINI_API_KEY"): monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("WATSONX_API_KEY", "x"); monkeypatch.setenv("WATSONX_PROJECT_ID", "p")
+    seen = []
+    monkeypatch.setattr(chat, "_watsonx", lambda A, h, log, system=None: (seen.append(system) or "ok", "m"))
+    for role in ("family", "scout", "<script>", None):
+        chat.ask(_atlas(), [{"role": "user", "content": "hi"}], "chat", role)
+    assert "Newly diagnosed family" in seen[0] and "never facts" in seen[0] and "Therapeutics scout" in seen[1]
+    assert "AUDIENCE STYLE" not in seen[2] and "AUDIENCE STYLE" not in seen[3]
+    assert seen[3].startswith("You are the Rare Disease Atlas assistant")

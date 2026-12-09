@@ -9,6 +9,7 @@ export default function Search({ q }: { q: string }) {
   const hits: J[] = names.data?.results ?? [];
   const dis = hits.filter((h) => h.type === "disease"), genes = hits.filter((h) => h.type === "gene"), mechs = hits.filter((h) => h.type === "mechanism");
   const s = sym.data;
+  const dym: J | null = names.data?.did_you_mean ?? null;
   const loading = names.loading || sym.loading;
 
   return (
@@ -36,6 +37,18 @@ export default function Search({ q }: { q: string }) {
         </section>
       )}
 
+      {!loading && dym && (
+        <section style={{ marginBottom: 40 }}>
+          <div className="callout" style={{ margin: "0 0 18px" }}><div><b>Did you mean “{dym.corrected}”?</b> Nothing matched “{q}” exactly, so these are results for the corrected spelling.</div></div>
+          {dym.results.map((r: J) => (
+            <div className="conn" key={r.id}>
+              <h4><a href={r.type === "gene" ? href("gene", r.label) : r.type === "mechanism" ? `#/explore/mechanisms?m=${enc(r.id)}` : href("disease", r.id)}>{r.label}</a></h4>
+              <span className="meta"><Dot cluster={r.cluster} />{r.type}</span>
+            </div>
+          ))}
+        </section>
+      )}
+
       {!loading && s && s.diseases?.length > 0 && (
         <section>
           <h2 style={{ fontSize: "1.5rem", marginBottom: 8 }}>Conditions whose records mention these features</h2>
@@ -53,7 +66,7 @@ export default function Search({ q }: { q: string }) {
         </section>
       )}
 
-      {!loading && q && dis.length + genes.length + mechs.length === 0 && !(s?.diseases?.length) && (
+      {!loading && q && dis.length + genes.length + mechs.length === 0 && !(s?.diseases?.length) && !dym && (
         <div className="card">
           <h3 style={{ marginBottom: 8 }}>Nothing in this atlas matches “{q}”.</h3>
           <p className="muted" style={{ marginBottom: 14 }}>That doesn't mean the condition doesn't exist: only the lysosomal storage diseases are loaded. Try different wording, or ask a clinician, NORD or Orphanet about related conditions.</p>

@@ -29,9 +29,13 @@ export const ROLES: Record<Role, { label: string; blurb: string; focus: string; 
 export const ROLE_KEYS = Object.keys(ROLES) as Role[];
 
 let role: Role = "leader";
-try { const s = localStorage.getItem("atlas.role"); if (s && s in ROLES) role = s as Role; } catch { /* storage may be blocked */ }
+let chosen = false; // true only once the person has picked a role themselves (now or on an earlier visit)
+try { const s = localStorage.getItem("atlas.role"); if (s && s in ROLES) { role = s as Role; chosen = true; } } catch { /* storage may be blocked */ }
 const subs = new Set<() => void>();
-export function setRole(r: Role) { role = r; try { localStorage.setItem("atlas.role", r); } catch { /* ignore */ } subs.forEach((f) => f()); }
+export function setRole(r: Role) { role = r; chosen = true; try { localStorage.setItem("atlas.role", r); } catch { /* ignore */ } subs.forEach((f) => f()); }
 export function useRole(): Role {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => role);
 }
+
+/** The role to tell the assistant about: only what the person explicitly picked, never a default we assumed. */
+export function chosenRole(): Role | null { return chosen ? role : null; }

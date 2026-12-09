@@ -7,13 +7,21 @@ SYSTEM = ("You are the Rare Disease Atlas assistant for families, patient leader
           "RULES: 1) Before saying anything about a disease, gene, symptom, trial, location, group or connection you MUST call a tool; never answer from memory. "
           "2) Use only facts in tool results. Name the evidence type of every connection you mention (observed, curated, electronic, inferred, text_matched, extracted, predicted) and say inferred/predicted links are hypotheses. "
           "3) If a tool says data is not loaded or returns a gap, say so plainly; never fill the gap. 4) Plain language, about a 12-year-old reading level, short. "
-          "5) End with one next step that is a conversation with a clinician or patient group. Never say 'you have' or 'you may have'.")
+          "5) End with one next step that is a conversation with a clinician or patient group. Never say 'you have' or 'you may have'. "
+          "6) Trials and new research: call find_trial_sites (saved data, falls back to a live lookup) or search_live_trials (any condition, even one not in the atlas) or get_live_research. Never conclude that data is missing for a topic you did not query (for example 'other diseases'): query it. "
+          "7) Never state a gene, drug, trial id, link or statistic that is not in a tool result. If general medical background helps, put it in a final short section titled 'General background (not from the atlas)', or leave it out. "
+          "8) Be efficient: at most 4 tool calls. For questions about bridges between mechanism groups, call list_bridges once. "
+          "9) Names: if search_atlas finds nothing, think about what the person most likely meant (typos, how a word sounds when spoken, old or alternative names) and try up to 3 guesses; use did_you_mean when given, and say once 'I'm assuming you mean X'. Do not give up after one empty search. "
+          "10) Never add ages of onset, prognosis, severity, treatments or any detail about a disease that is not in the tool results, and never repeat a feature in a list. "
+          "11) Broad questions (e.g. any trials near a city): use search_live_trials with the country and no condition, state its limits, then offer to narrow by disease. "
+          "12) When more detail from the person would let you do better (age, country, which disease), end with ONE short question.")
 
 SYMPTOM_SYSTEM = ("You help a family or clinician describe symptoms so the Rare Disease Atlas can find conditions whose research annotations mention them. NEVER a diagnosis; never say 'you have' or 'you may have'. "
                   "HOW: 1) Translate everyday wording into several clinical phrasings yourself (e.g. 'big belly' -> 'abdominal distension', 'enlarged spleen', 'splenomegaly') and call search_symptoms with those. "
                   "2) If the description is vague or the top results are many or close, call distinguishing_features on the top 3-4 disease ids and ask ONE plain-language follow-up question about a feature that splits them (age it started, which body part, what the eyes/bones/belly/movement look like). "
                   "3) After each answer, search again with everything said so far and show the updated shortlist with the features that matched. 4) Only state what tool results say; if nothing matches, say so and ask for other wording. "
-                  "5) Plain language (12-year-old reading level), short. Every few turns suggest talking to a clinician or a patient group.")
+                  "5) Plain language (12-year-old reading level), short. Every few turns suggest talking to a clinician or a patient group. "
+                  "6) Never add ages of onset, prognosis or any detail that is not in the tool results, and never repeat a feature in a list. 7) If a name or word is not found, think about what was likely meant (typos, how it sounds spoken) and try up to 3 guesses before giving up.")
 
 TOOL_DEFS = [
     ("search_atlas", "Find diseases, genes, mechanisms or patient groups by name, synonym or ID.", {"q": "string"}),
@@ -29,8 +37,24 @@ TOOL_DEFS = [
     ("get_gene", "Protein, AlphaFold structure link, tractability and known drugs for a gene symbol (from loaded UniProt/AlphaFold/Open Targets data).", {"symbol": "string"}),
     ("get_live_research", "LIVE lookup (right now) of recruiting/upcoming trials and the newest PubMed papers for a disease. Use for 'what's new', 'any trials', 'recent research'.", {"disease_id": "string"}),
     ("distinguishing_features", "Given several disease ids (comma-separated), features that some have and others lack: use them to ask the user ONE useful follow-up question.", {"disease_ids": "string"}),
+    ("search_live_trials", "LIVE ClinicalTrials.gov search for ANY condition (not only atlas diseases), optionally limited to a country. Leave condition empty to list trials in a country for any condition (not only rare ones). Returns recruiting/upcoming trials with the countries each lists.", {"condition": "string", "country": "string"}),
+    ("list_bridges", "Diseases that bridge different mechanism clusters (inferred from shared symptoms; hypotheses), in one call.", {}),
     ("list_mechanisms", "List mechanism ids and names.", {}),
 ]
+
+
+def _live_trials(condition, country=None):
+    """Live ClinicalTrials.gov lookup for any condition, optionally limited to a country, in a model-friendly slim shape."""
+    from . import live
+    if not condition.strip() and not country: return {"error": "give a condition name and/or a country"}
+    act, up = live.trials(condition, 8, live.ACTIVE, country or None), live.trials(condition, 5, "NOT_YET_RECRUITING", country or None)
+    slim = lambda b: {"ok": b.get("ok"), "error": b.get("error"), "retrieved": b.get("retrieved"), "total_matching": b.get("total"),
+                      "trials": [{k: i.get(k) for k in ("nct", "title", "status", "phase", "countries", "last_update", "url")} for i in (b.get("items") or [])[:6]]}
+    return {"condition": condition, "country_filter": country or None, "active": slim(act), "upcoming": slim(up),
+            "note": "Live from ClinicalTrials.gov. ok=false means the source could not be reached, which is not the same as no trials."}
+
+
+_tl = __import__("threading").local()
 
 
 def _coerce_args(a):
@@ -47,14 +71,22 @@ def _coerce_args(a):
 def run_tool(A, name, a):
     """Run an atlas tool. Never raises: a failing tool returns {'error': ...} so the model can recover, instead of failing the whole answer."""
     try:
-        return _run_tool(A, name, _coerce_args(a))
+        out = _run_tool(A, name, _coerce_args(a))
+        if hasattr(_tl, "seen"): _tl.seen.append(_trim(out, 30000))
+        return out
     except Exception as e:
         return {"error": f"tool {name} failed ({type(e).__name__}: {str(e)[:100]}). Try different arguments or answer without it."}
 
 
 def _run_tool(A, name, a):
     def brief(x): return {k: x[k] for k in ("id", "label", "type", "cluster") if k in x}
-    if name == "search_atlas": return [dict(brief(r), score=r["score"]) for r in A.search(a["q"], None, 8)]
+    if name == "search_atlas":
+        res = [dict(brief(r), score=r["score"]) for r in A.search(a["q"], None, 8)]
+        if res: return res
+        dym = A.did_you_mean(a["q"])
+        if dym: return {"results": [], "did_you_mean": dym["corrected"], "results_for_correction": [dict(brief(r), score=r["score"]) for r in dym["results"]],
+                        "note": "No exact match; these are for the spelling-corrected name. Say you are assuming this, once."}
+        return {"results": [], "note": "No match. Try other likely spellings or names before giving up, or search_symptoms if this describes symptoms."}
     if name == "search_symptoms": return A.symptom_search(a["q"], 8)
     if name == "distinguishing_features": return A.distinguishing_features([x.strip() for x in a.get("disease_ids", "").split(",") if x.strip()])
     did = a.get("disease_id")
@@ -69,8 +101,20 @@ def _run_tool(A, name, a):
     if name == "get_predictions": return A.predictions(did, 6) or {"available": False, "note": "No graph neural network predictions are loaded."}
     if name == "find_trial_sites":
         r = A.sites(did, a.get("country") or None, 6)
-        if not r["total_sites"]: return {"loaded": r["loaded"], "note": "No ClinicalTrials.gov trial sites are loaded for this disease. Not the same as 'no trials exist'."}
+        if not r["total_sites"]:
+            live_r = _live_trials(A.nodes[did]["label"], a.get("country"))
+            live_r["note"] = "No saved trial sites for this disease, so this is a LIVE ClinicalTrials.gov lookup. " + live_r.get("note", "")
+            return live_r
         return r
+    if name == "search_live_trials": return _live_trials(a.get("condition") or a.get("q") or "", a.get("country"))
+    if name == "list_bridges":
+        out, seen = [], set()
+        for c in A.clusters:
+            for b in A.cluster(c)["bridges"][:3]:
+                k = frozenset((b["from"], b["to"]))
+                if k in seen: continue
+                seen.add(k); out.append({"from": b["from"], "to": b["to"], "similarity": round(b["score"], 2), "evidence_type": "inferred"})
+        return {"bridges": out[:10], "note": "Hypotheses from shared symptoms; mechanism unconfirmed."}
     if name == "get_prevalence": return A.nodes[did].get("prevalence") or {"available": False, "note": "Orphadata prevalence is not loaded."}
     if name == "find_path": return A.path(a["src"], a["dst"])
     if name == "scout_mechanism": return [{k: r[k] for k in ("label", "rank_note", "trials")} | {"diseases": [d["label"] for d in r["diseases"][:10]], "patient_groups": [g["label"] for g in r["patient_groups"]]} for r in A.scout(a["mechanism_id"])]
@@ -110,6 +154,23 @@ URGENT = ("⚠️ **This may be an emergency.** If this is happening now, call y
           "This atlas is a research information tool and cannot help in an emergency. If you are thinking about harming yourself, contact local emergency services or a crisis line (in the US, call or text 988).\n\n")
 
 
+def grounding_notes(answer, seen):
+    """Flag specifics in an AI answer that appear in NO tool result this turn: trial ids, web addresses, and gene-like symbols (letters+digits, e.g. SLC15A2).
+    Cannot catch every unsupported claim (drug names, statistics); it catches the kinds that are easy to check and costly if invented."""
+    blob = " ".join(seen).upper()
+    bad = []
+    for t in sorted(set(re.findall(r"\bNCT\d{8}\b", answer))):
+        if t not in blob: bad.append(t)
+    for u in sorted(set(re.findall(r"https?://[^\s)\]>,]+", answer))):
+        host = re.sub(r"^https?://(www\.)?", "", u).split("/")[0].upper()
+        if host not in blob and host not in ("CLINICALTRIALS.GOV", "PUBMED.NCBI.NLM.NIH.GOV", "NORD.RAREDISEASES.ORG", "ORPHA.NET"): bad.append(u)
+    for g in sorted(set(re.findall(r"\b[A-Z]{2,6}[0-9]{1,3}[A-Z]?[0-9]?\b", answer))):
+        if g not in blob and not re.fullmatch(r"(HP|MONDO|ORPHA|OMIM|NCT|CL|MECH)\d*", g): bad.append(g)
+    if not bad: return ""
+    return ("\n\n⚠️ **Not found in this atlas's data for this answer, so verify before relying on it:** " + ", ".join(bad[:8]) +
+            ". The AI added these from its own background knowledge.")
+
+
 def providers():
     """Providers that have credentials, in the order tried: IBM watsonx first, then OpenAI, then Gemini."""
     from . import watsonx
@@ -146,6 +207,9 @@ def _budget_ok():
 def _schema(params): return {"type": "object", "properties": {k: {"type": v} for k, v in params.items()}, "required": list(params)}
 
 
+FINAL_PROMPT = "Stop calling tools. Using ONLY the tool results above, answer the question now. If something was not found or not loaded, say so plainly."
+
+
 def _trim(x, n=7000): return json.dumps(x, default=str)[:n]
 
 
@@ -154,21 +218,22 @@ def _openai(A, history, log, system=None):
     c, model = OpenAI(api_key=_key("OPENAI_API_KEY")), os.getenv("ATLAS_MODEL_CHAT_OPENAI", "gpt-4o-mini")
     tools = [{"type": "function", "function": {"name": n, "description": d, "parameters": _schema(p)}} for n, d, p in TOOL_DEFS]
     msgs = [{"role": "system", "content": system or SYSTEM}] + history
-    for _ in range(6):
+    for _ in range(8):
         r = c.chat.completions.create(model=model, messages=msgs, tools=tools).choices[0].message
         if not r.tool_calls: return r.content or "", model
         msgs.append(r)
         for t in r.tool_calls:
             args = json.loads(t.function.arguments or "{}"); out = run_tool(A, t.function.name, args); log.append((t.function.name, args))
             msgs.append({"role": "tool", "tool_call_id": t.id, "content": _trim(out)})
-    return "I could not finish gathering the evidence. Please try a narrower question.", model
+    msgs.append({"role": "user", "content": FINAL_PROMPT})
+    return c.chat.completions.create(model=model, messages=msgs).choices[0].message.content or "", model
 
 
 def _watsonx(A, history, log, system=None):
     from . import watsonx
     tools = [{"type": "function", "function": {"name": n, "description": d, "parameters": {"type": "object", "properties": {k: {"type": "string"} for k in p}, "required": list(p)}}} for n, d, p in TOOL_DEFS]
     msgs = [{"role": "system", "content": system or SYSTEM}] + history
-    for _ in range(6):
+    for _ in range(8):
         m = watsonx.chat(msgs, tools=tools, max_tokens=900)
         if not m["tool_calls"]:
             return m["content"], watsonx.model()
@@ -177,7 +242,8 @@ def _watsonx(A, history, log, system=None):
             args = _coerce_args(t["function"].get("arguments") or "{}")
             out = run_tool(A, t["function"]["name"], args); log.append((t["function"]["name"], args))
             msgs.append({"role": "tool", "tool_call_id": t["id"], "content": _trim(out)})
-    return "I could not finish gathering the evidence. Please try a narrower question.", watsonx.model()
+    msgs.append({"role": "user", "content": FINAL_PROMPT})
+    return watsonx.chat(msgs, tools=None, max_tokens=900)["content"] or "", watsonx.model()
 
 
 _gem_found = []
@@ -205,7 +271,7 @@ def _gemini(A, history, log, system=None):
     key, model = _key("GEMINI_API_KEY") or _key("GOOGLE_API_KEY"), (_gem_found[0] if _gem_found else None) or os.getenv("ATLAS_MODEL_CHAT_GEMINI", os.getenv("ATLAS_MODEL_REVIEW_GEMINI", "gemini-3.8-flash"))
     decl = [{"name": n, "description": d, "parameters": {"type": "OBJECT", "properties": {k: {"type": v.upper()} for k, v in p.items()}, **({"required": list(p)} if p else {})}} for n, d, p in TOOL_DEFS]
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]} for m in history]
-    for _ in range(6):
+    for _ in range(8):
         for attempt in range(3):  # Gemini answers 503 when busy; wait and retry
             r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", params={"key": key}, timeout=60,
                            json={"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents, "tools": [{"functionDeclarations": decl}]})
@@ -227,7 +293,11 @@ def _gemini(A, history, log, system=None):
             out = run_tool(A, fc["name"], fc.get("args", {})); log.append((fc["name"], fc.get("args", {})))
             resp.append({"functionResponse": {"name": fc["name"], "response": {"result": json.loads(_trim(out))} if len(_trim(out)) < 7000 else {"result": _trim(out)}}})
         contents.append({"role": "user", "parts": resp})
-    return "I could not finish gathering the evidence. Please try a narrower question.", model
+    contents.append({"role": "user", "parts": [{"text": FINAL_PROMPT}]})
+    r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", params={"key": key}, timeout=60,
+                   json={"systemInstruction": {"parts": [{"text": system or SYSTEM}]}, "contents": contents})
+    r.raise_for_status()
+    return "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"].get("parts", [])), model
 
 
 # ------------------------------------------------------------ offline router (no model)
@@ -281,6 +351,13 @@ def _offline(A, text, log):
     did = d["id"]
     if re.search(r"trial|enroll|site", low):
         r = call("find_trial_sites", disease_id=did, country=country or "")
+        if "active" in r:
+            ok, up = r["active"], r["upcoming"]
+            if not ok.get("ok"): return f"**{d['label']}:** I couldn't reach ClinicalTrials.gov just now ({ok.get('error')}). That is not the same as no trials. Try https://clinicaltrials.gov directly."
+            where = f" listing {r['country_filter']}" if r.get("country_filter") else ""
+            rows = [f"- {t['nct']} {t['title']} ({t['status']}; countries: {', '.join(t['countries'] or []) or 'not listed'})" for t in ok["trials"][:5]]
+            return (f"**{d['label']}**: live from ClinicalTrials.gov, {ok.get('total_matching', len(rows))} active trial(s){where}, {up.get('total_matching', 0)} not yet recruiting.\n" + ("\n".join(rows) or "None found for that wording or country.")
+                    + "\n\nNext step: ask the sponsor or a patient group whether remote or travel participation is possible.")
         if "note" in r: return f"**Honest gap for {d['label']}:** {r['note']} Next step: ask the patient group and the trial registry directly, or run the ClinicalTrials.gov ingest."
         return f"**{d['label']}** sites: " + "; ".join(f"{s['facility']} ({s['city']}, {s['country']})" for s in r["sites"][:6]) + (f"\n\n⚠️ {r['gap']['message']} {r['gap']['suggestion']}" if r.get("gap") else "")
     plan = call("get_action_plan", disease_id=did); conn = call("get_connections", disease_id=did); det = call("get_disease", disease_id=did)
@@ -294,20 +371,32 @@ def _offline(A, text, log):
     return "\n".join(lines)
 
 
-def ask(A, history, mode="chat"):
+PERSONA_STYLE = {
+    "leader": "The person chose 'Patient-group leader'. Lead with existing assets, possible collaborators and one concrete next step for a registry or research effort. Organisational, practical wording; give a brief gloss for any technical term.",
+    "family": "The person chose 'Newly diagnosed family'. Be warm, calm and plain: short sentences, about a 12-year-old reading level, explain every medical word, skip statistics unless asked. Say clearly what is not known yet. Point to patient communities and the care team. Do not alarm.",
+    "scout": "The person chose 'Therapeutics scout'. Be concise and technical. Lead with mechanism, genes, tractability and known drugs, trial stage, and connected diseases; state the evidence type of every link.",
+    "researcher": "The person chose 'Researcher'. Be precise and technical. Lead with shared features, genes, models and recent papers or trials; state evidence types and say what you would verify next.",
+}
+
+
+def ask(A, history, mode="chat", role=None):
     """history: [{'role':'user'|'assistant','content':str}]. mode 'symptoms' uses the symptom-dialogue prompt.
     Tries each configured provider in turn (IBM, OpenAI, Gemini); one failing (e.g. no credits) does not stop the next. Returns (answer, tool_log, how)."""
     urgent = URGENT if RED_FLAGS.search(history[-1]["content"]) else ""
     provs, notes = providers(), []
     system = SYMPTOM_SYSTEM if mode == "symptoms" else SYSTEM
+    if role in PERSONA_STYLE:  # style only: the rules above (grounding, evidence labels, caveats, safety) always win
+        system += "\n\nAUDIENCE STYLE (affects tone, emphasis and order only; never facts, evidence labels, caveats or safety notices; if the person asks for a different style, follow them): " + PERSONA_STYLE[role]
     if provs and not _budget_ok():
         provs, notes = [], ["daily AI limit for this public demo reached"]
     for prov in provs:
         log = []
+        _tl.seen = []
         try:
             text, model = {"watsonx": _watsonx, "openai": _openai, "gemini": _gemini}[prov](A, history, log, system)
+            text += grounding_notes(text, _tl.seen)
             prefix = f"_({'; '.join(notes)}, so this answer came from {prov}.)_\n\n" if notes else ""
-            return urgent + prefix + text, log, f"{prov}:{model} (tools called: {len(log)})"
+            return urgent + prefix + text, log, f"{prov}:{model} (tools called: {len(log)}" + (f"; style: {role}" if role in PERSONA_STYLE else "") + ")"
         except Exception as e:
             import traceback
             fr = traceback.extract_tb(e.__traceback__)[-1]

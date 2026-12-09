@@ -37,7 +37,8 @@ def sources():
 
 @r.get("/search")
 def search(q: str, types: str = Query(None, description="comma list: disease,gene,phenotype,mechanism,patient_group"), limit: int = 10):
-    return {"query": q, "results": A.search(q, types.split(",") if types else None, limit)}
+    res = A.search(q, types.split(",") if types else None, limit)
+    return {"query": q, "results": res, "did_you_mean": None if res else A.did_you_mean(q)}
 
 
 @r.get("/search/symptoms")
@@ -286,12 +287,12 @@ def chat_diagnose():
 
 @r.post("/chat")
 def chat_post(body: dict = Body(...)):
-    """{messages:[{role,content}], mode:'chat'|'symptoms'} -> {answer, how, tools}. Sync def: FastAPI runs it in a worker thread."""
+    """{messages:[{role,content}], mode:'chat'|'symptoms', role: 'leader'|'family'|'scout'|'researcher'|null} -> {answer, how, tools}. Sync def: FastAPI runs it in a worker thread."""
     from . import chat
     msgs = [{"role": m["role"], "content": str(m["content"])[:2000]} for m in body.get("messages", []) if m.get("role") in ("user", "assistant")][-12:]
     if not msgs or msgs[-1]["role"] != "user":
         raise HTTPException(422, "last message must be from the user")
-    ans, log, how = chat.ask(A, msgs, "symptoms" if body.get("mode") == "symptoms" else "chat")
+    ans, log, how = chat.ask(A, msgs, "symptoms" if body.get("mode") == "symptoms" else "chat", body.get("role"))
     return {"answer": ans, "how": how, "tools": [t[0] for t in log]}
 
 
