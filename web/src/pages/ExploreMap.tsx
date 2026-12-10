@@ -56,12 +56,11 @@ export default function MapTab() {
     <div className="wrap" style={{ paddingTop: 40 }}>
       <div className="callout warn"><div><b>A way to look around, not a predictor.</b> Diseases sit close together when their symptoms are similar. The mechanism guess for each disease comes from a simple nearest-neighbour method and is labelled <b>predicted</b>. None of it is evidence.</div></div>
 
-      <div className="score" style={{ margin: "32px 0 12px" }}>
-        <div className="card"><span>Nearest-neighbour guess</span><b>{pc(sc.cv_5nn_accuracy?.[0] ?? sc.leave_one_out_accuracy_on_all_diseases)}</b><p className="fine" style={{ margin: 0 }}>{sc.cv_5nn_accuracy ? `of mechanisms right in cross-validation (95% interval ${pc(sc.cv_5nn_accuracy[1])} to ${pc(sc.cv_5nn_accuracy[2])}).` : "of mechanisms right, leaving each disease out in turn."}</p></div>
-        <div className="card"><span>Always guess the biggest group</span><b>{pc(sc.cv_majority_accuracy?.[0] ?? sc.majority_class_share)}</b><p className="fine" style={{ margin: 0 }}>The bar to beat: no use of symptoms at all.</p></div>
-        {sc.tuned_gnn_cv_accuracy && <div className="card"><span>Neural network (GNN), tried</span><b>{pc(sc.tuned_gnn_cv_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>Did not beat the simple method, so it is not used here.</p></div>}
+      <div className="score" style={{ margin: "32px 0 12px", gridTemplateColumns: "repeat(2, 1fr)" }}>
+        <div className="card"><span>Nearest-neighbour guess</span><b>{pc(sc.heldout_gene_5nn_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>of mechanisms right on genes it has never seen (95% interval {pc(sc.heldout_gene_5nn_accuracy[1])} to {pc(sc.heldout_gene_5nn_accuracy[2])}).</p></div>
+        <div className="card"><span>Always guess the biggest group</span><b>{pc(sc.heldout_gene_majority_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>The bar to beat: no use of symptoms at all.</p></div>
       </div>
-      <p className="fine" style={{ maxWidth: "70ch" }}>How the guess works: for each disease, find the 5 other diseases whose symptom lists are most similar (rare symptoms count for more), and take the mechanism most of them share. Scores come from hiding each disease in turn, so a disease never helps guess itself. The mechanism it is checked against comes from the disease's gene, not from symptoms.</p>
+      <p className="fine" style={{ maxWidth: "70ch" }}>How the guess works: for each disease, find the 5 most similar diseases by symptoms (rare symptoms count for more), ignoring any that share its gene, and take the mechanism most of them share. Scores come from hiding every disease of a gene at a time, so the guess never leans on a disease's own gene-mates, which share its mechanism. The mechanism it is checked against comes from the disease's gene, not from symptoms. Symptoms alone are a weak guide: adding what each gene does raises accuracy to roughly 70%, and that is described in the README, not shown on this page.</p>
 
       <h2 style={{ margin: "48px 0 8px" }}>Explore the {rows.length} diseases</h2>
       <p className="muted" style={{ marginBottom: 22 }}>Click a dot to see its most similar diseases and how the guess compares with the curated mechanism. Colour = mechanism group.</p>
@@ -99,7 +98,7 @@ export default function MapTab() {
             {s && <span><svg viewBox="0 0 24 8"><circle cx="12" cy="4" r="3.2" fill="none" stroke="var(--ink)" strokeWidth="1.2" strokeDasharray="2 2" /></svg>10 most similar by symptoms</span>}
           </div>
           <div className="figcap" style={{ margin: 0, padding: "12px 16px 14px" }}>
-            <b>FIG. 01</b> · Diseases placed by symptom similarity ({proj_label} of HPO symptom profiles, rarer symptoms weighted more). Source: HPO release {meta.hpo_release}; curated gene-to-mechanism assignments (flagged unverified). Model: 5-nearest-neighbour guess of mechanism, {pc(sc.cv_5nn_accuracy?.[0] ?? sc.leave_one_out_accuracy_on_all_diseases)} right against {pc(sc.cv_majority_accuracy?.[0] ?? sc.majority_class_share)} for always guessing the biggest group. Distances in a projection are not real distances.
+            <b>FIG. 01</b> · Diseases placed by symptom similarity ({proj_label} of HPO symptom profiles, rarer symptoms weighted more). Source: HPO release {meta.hpo_release}; curated gene-to-mechanism assignments (flagged unverified). Model: 5-nearest-neighbour guess of mechanism, {pc(sc.heldout_gene_5nn_accuracy[0])} right on genes it has not seen, against {pc(sc.heldout_gene_majority_accuracy[0])} for always guessing the biggest group. Distances in a projection are not real distances.
             <div><button type="button" className="toggle" aria-expanded={table} onClick={() => setTable(!table)}>{table ? "Hide data table ↑" : "Show data table ↓"}</button></div>
             {table && (
               <div className="tscroll" style={{ marginTop: 12, maxHeight: 360, overflowY: "auto" }}>
@@ -122,7 +121,7 @@ export default function MapTab() {
               <p className="small" style={{ margin: "0 0 6px" }}>Guess from symptoms alone: <b>{mechName.get(s.predicted_class) ?? s.predicted_class}</b> <EvidenceBadge type="predicted" /></p>
               <p className="fine" style={{ margin: "0 0 16px" }}>{s.predicted_correct ? "The guess agrees with the curated mechanism." : "The guess disagrees: this disease's symptoms look more like those of another group. The curated mechanism comes from the gene, so it is the one to rely on."}</p>
               <h4 style={{ margin: "0 0 4px" }}>Most similar by symptoms</h4>
-              <p className="fine" style={{ margin: "0 0 8px" }}>The first five vote on the guess. Similarity is shared symptoms, rarer ones counting more.</p>
+              <p className="fine" style={{ margin: "0 0 8px" }}>Similarity is shared symptoms, rarer ones counting more. The guess uses the five most similar diseases that do not share this gene.</p>
               {s.neighbors.map((n: J, i: number) => (
                 <div className="conn" key={n.id} style={{ gridTemplateColumns: "1fr auto", padding: "10px 0", opacity: i < 5 ? 1 : 0.78 }}>
                   <div><button type="button" className="chip sm" onClick={() => pick(n.id)} aria-label={`Show ${n.label} on the map`}>{n.label}</button> <a className="fine" href={href("disease", n.id)}>open</a></div>

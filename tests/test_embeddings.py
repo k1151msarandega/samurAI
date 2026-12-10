@@ -48,7 +48,9 @@ def test_neighbours_are_valid_sorted_and_exclude_self():
 def test_scores_are_recorded_and_labelled_predicted():
     m = EMB["meta"]
     assert m["evidence_type"] == "predicted" and "not real distances" in m["caveat"]
-    assert m["scores"]["leave_one_out_accuracy_on_all_diseases"] > m["scores"]["majority_class_share"]
+    sc = m["scores"]
+    assert sc["leave_one_gene_out_accuracy_on_all_diseases"] > sc["majority_class_share"]
+    assert sc["heldout_gene_5nn_accuracy"][0] > sc["heldout_gene_majority_accuracy"][0]
 
 
 def test_api_route_hides_vectors_by_default():
