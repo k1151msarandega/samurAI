@@ -1,0 +1,108 @@
+id	label	cluster	mechanism	genes
+MONDO:0007488	Lewy body dementia	CL:1	Sphingolipid & glycolipid degradation block	GBA1
+MONDO:0008045	spinal muscular atrophy-progressive myoclonic epilepsy syndrome	CL:1	Sphingolipid & glycolipid degradation block	ASAH1
+MONDO:0008083	ceroid lipofuscinosis, neuronal, 4 (Kufs type)	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	DNAJC5
+MONDO:0008199	late-onset Parkinson disease	CL:1	Sphingolipid & glycolipid degradation block	GBA1
+MONDO:0008767	neuronal ceroid lipofuscinosis 3	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	CLN3
+MONDO:0008768	ceroid lipofuscinosis, neuronal, 6B (Kufs type)	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	CLN6
+MONDO:0008769	neuronal ceroid lipofuscinosis 2	CL:5	Neuronal ceroid lipofuscinosis: soluble lysosomal proteins	TPP1
+MONDO:0008830	aspartylglucosaminuria	CL:4	Glycoprotein & oligosaccharide degradation block	AGA
+MONDO:0009064	ocular cystinosis	CL:6	Lysosomal membrane transport & channels	CTNS
+MONDO:0009066	juvenile nephropathic cystinosis	CL:6	Lysosomal membrane transport & channels	CTNS
+MONDO:0009218	Farber lipogranulomatosis	CL:1	Sphingolipid & glycolipid degradation block	ASAH1
+MONDO:0009254	fucosidosis	CL:4	Glycoprotein & oligosaccharide degradation block	FUCA1
+MONDO:0009260	GM1 gangliosidosis type 1	CL:1	Sphingolipid & glycolipid degradation block	GLB1
+MONDO:0009261	GM1 gangliosidosis type 2	CL:1	Sphingolipid & glycolipid degradation block	GLB1
+MONDO:0009262	GM1 gangliosidosis type 3	CL:1	Sphingolipid & glycolipid degradation block	GLB1
+MONDO:0009265	Gaucher disease type I	CL:1	Sphingolipid & glycolipid degradation block	GBA1
+MONDO:0009266	Gaucher disease type II	CL:1	Sphingolipid & glycolipid degradation block	GBA1
+MONDO:0009267	Gaucher disease type III	CL:1	Sphingolipid & glycolipid degradation block	GBA1
+MONDO:0009268	Gaucher disease-ophthalmoplegia-cardiovascular calcification syndrome	CL:1	Sphingolipid & glycolipid degradation block	GBA1
+MONDO:0009499	Krabbe disease	CL:1	Sphingolipid & glycolipid degradation block	GALC
+MONDO:0009561	alpha-mannosidosis	CL:4	Glycoprotein & oligosaccharide degradation block	MAN2B1
+MONDO:0009562	beta-mannosidosis	CL:4	Glycoprotein & oligosaccharide degradation block	MANBA
+MONDO:0009590	metachromatic leukodystrophy due to saposin B deficiency	CL:1	Sphingolipid & glycolipid degradation block	PSAP
+MONDO:0009591	metachromatic leukodystrophy, juvenile form	CL:1	Sphingolipid & glycolipid degradation block	ARSA,PSAP
+MONDO:0009650	mucolipidosis type II	CL:2	Lysosomal enzyme targeting (mannose-6-phosphate pathway)	GNPTAB
+MONDO:0009652	GNPTG-mucolipidosis	CL:2	Lysosomal enzyme targeting (mannose-6-phosphate pathway)	GNPTG
+MONDO:0009653	mucolipidosis type IV	CL:6	Lysosomal membrane transport & channels	MCOLN1
+MONDO:0009655	mucopolysaccharidosis type 3A	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	SGSH
+MONDO:0009656	mucopolysaccharidosis type 3B	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	NAGLU
+MONDO:0009657	mucopolysaccharidosis type 3C	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	HGSNAT
+MONDO:0009658	mucopolysaccharidosis type 3D	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	GNS
+MONDO:0009659	mucopolysaccharidosis type 4A	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	GALNS
+MONDO:0009660	mucopolysaccharidosis type 4B	CL:1	Sphingolipid & glycolipid degradation block	GLB1
+MONDO:0009661	mucopolysaccharidosis type 6	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	ARSB
+MONDO:0009662	mucopolysaccharidosis type 7	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	GUSB
+MONDO:0009737	galactosialidosis	CL:4	Glycoprotein & oligosaccharide degradation block	CTSA
+MONDO:0009738	sialidosis type 2	CL:4	Glycoprotein & oligosaccharide degradation block	NEU1
+MONDO:0009744	neuronal ceroid lipofuscinosis 1	CL:5	Neuronal ceroid lipofuscinosis: soluble lysosomal proteins	PPT1
+MONDO:0009745	neuronal ceroid lipofuscinosis 5	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	CLN5
+MONDO:0009756	Niemann-Pick disease type A	CL:1	Sphingolipid & glycolipid degradation block	SMPD1
+MONDO:0009757	Niemann-Pick disease, type C1	CL:7	Cholesterol & lipid trafficking / hydrolysis	NPC1
+MONDO:0010006	Sandhoff disease	CL:1	Sphingolipid & glycolipid degradation block	HEXB
+MONDO:0010027	free sialic acid storage disease, infantile form	CL:6	Lysosomal membrane transport & channels	SLC17A5
+MONDO:0010088	mucosulfatidosis	CL:2	Sulfatase activation	SUMF1
+MONDO:0010099	Tay-Sachs disease AB variant	CL:1	Sphingolipid & glycolipid degradation block	GM2A
+MONDO:0010100	Tay-Sachs disease	CL:1	Sphingolipid & glycolipid degradation block	HEXA
+MONDO:0010425	Lisch epithelial corneal dystrophy	CL:6	Lysosomal membrane transport & channels	MCOLN1
+MONDO:0010526	Fabry disease	CL:1	Sphingolipid & glycolipid degradation block	GLA
+MONDO:0010674	mucopolysaccharidosis type 2	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	IDS
+MONDO:0010830	neuronal ceroid lipofuscinosis 8	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	CLN8
+MONDO:0010857	semantic dementia	CL:5	Neuronal ceroid lipofuscinosis: soluble lysosomal proteins	GRN
+MONDO:0011144	ceroid lipofuscinosis, neuronal, 6A	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	CLN6
+MONDO:0011449	Salla disease	CL:6	Lysosomal membrane transport & channels	SLC17A5
+MONDO:0011706	Kufor-Rakeb syndrome	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	ATP13A2
+MONDO:0011758	Hurler syndrome	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	IDUA
+MONDO:0011759	Hurler-Scheie syndrome	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	IDUA
+MONDO:0011760	Scheie syndrome	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	IDUA
+MONDO:0011842	GRN-related frontotemporal lobar degeneration with Tdp43 inclusions	CL:5	Neuronal ceroid lipofuscinosis: soluble lysosomal proteins	GRN
+MONDO:0011871	Niemann-Pick disease type B	CL:1	Sphingolipid & glycolipid degradation block	SMPD1
+MONDO:0011873	Niemann-Pick disease, type C2	CL:7	Cholesterol & lipid trafficking / hydrolysis	NPC2
+MONDO:0011945	Gaucher disease perinatal lethal	CL:1	Sphingolipid & glycolipid degradation block	GBA1
+MONDO:0012221	alpha-N-acetylgalactosaminidase deficiency type 1	CL:4	Glycoprotein & oligosaccharide degradation block	NAGA
+MONDO:0012222	alpha-N-acetylgalactosaminidase deficiency type 2	CL:4	Glycoprotein & oligosaccharide degradation block	NAGA
+MONDO:0012235	autosomal recessive spinocerebellar ataxia 7	CL:5	Neuronal ceroid lipofuscinosis: soluble lysosomal proteins	TPP1
+MONDO:0012391	neuronal ceroid lipofuscinosis 8 northern epilepsy variant	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	CLN8
+MONDO:0012414	neuronal ceroid lipofuscinosis 10	CL:5	Neuronal ceroid lipofuscinosis: soluble lysosomal proteins	CTSD
+MONDO:0012517	Gaucher disease due to saposin C deficiency	CL:1	Sphingolipid & glycolipid degradation block	PSAP
+MONDO:0012588	neuronal ceroid lipofuscinosis 7	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	MFSD8
+MONDO:0012719	combined PSAP deficiency	CL:1	Sphingolipid & glycolipid degradation block	PSAP
+MONDO:0012720	Krabbe disease due to saposin A deficiency	CL:1	Sphingolipid & glycolipid degradation block	PSAP
+MONDO:0013866	neuronal ceroid lipofuscinosis 11	CL:5	Neuronal ceroid lipofuscinosis: soluble lysosomal proteins	GRN
+MONDO:0014147	neuronal ceroid lipofuscinosis 13	CL:5	Neuronal ceroid lipofuscinosis: soluble lysosomal proteins	CTSF
+MONDO:0014515	macular dystrophy with central cone involvement	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	MFSD8
+MONDO:0014665	Charcot-Marie-Tooth disease axonal type 2V	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	NAGLU
+MONDO:0014687	retinitis pigmentosa 73	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	HGSNAT
+MONDO:0014975	autosomal recessive spastic paraplegia type 78	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	ATP13A2
+MONDO:0015059	progressive non-fluent aphasia	CL:5	Neuronal ceroid lipofuscinosis: soluble lysosomal proteins	GRN
+MONDO:0015993	cone-rod dystrophy	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	MFSD8
+MONDO:0016089	infantile Krabbe disease	CL:1	Sphingolipid & glycolipid degradation block	GALC,PSAP
+MONDO:0016090	late-infantile/juvenile Krabbe disease	CL:1	Sphingolipid & glycolipid degradation block	GALC
+MONDO:0016091	adult Krabbe disease	CL:1	Sphingolipid & glycolipid degradation block	GALC
+MONDO:0017160	behavioral variant of frontotemporal dementia	CL:5	Neuronal ceroid lipofuscinosis: soluble lysosomal proteins	GRN
+MONDO:0017593	juvenile amyotrophic lateral sclerosis	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	ATP13A2
+MONDO:0017694	glycogen storage disease due to acid maltase deficiency, infantile onset	CL:8	Lysosomal glycogen degradation block	GAA
+MONDO:0017721	Sandhoff disease, infantile form	CL:1	Sphingolipid & glycolipid degradation block	HEXB
+MONDO:0017722	Sandhoff disease, juvenile form	CL:1	Sphingolipid & glycolipid degradation block	HEXB
+MONDO:0017723	Sandhoff disease, adult form	CL:1	Sphingolipid & glycolipid degradation block	HEXB
+MONDO:0017729	metachromatic leukodystrophy, late infantile form	CL:1	Sphingolipid & glycolipid degradation block	ARSA,PSAP
+MONDO:0017730	metachromatic leukodystrophy, adult form	CL:1	Sphingolipid & glycolipid degradation block	ARSA,PSAP
+MONDO:0017732	alpha-mannosidosis, infantile form	CL:4	Glycoprotein & oligosaccharide degradation block	MAN2B1
+MONDO:0017733	alpha-mannosidosis, adult form	CL:4	Glycoprotein & oligosaccharide degradation block	MAN2B1
+MONDO:0017809	parkinsonism due to ATP13A2 deficiency	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	ATP13A2
+MONDO:0018467	nephropathic infantile cystinosis	CL:6	Lysosomal membrane transport & channels	CTNS
+MONDO:0018485	glycogen storage disease due to acid maltase deficiency, late-onset	CL:8	Lysosomal glycogen degradation block	GAA
+MONDO:0018931	mucolipidosis type III, alpha/beta	CL:2	Lysosomal enzyme targeting (mannose-6-phosphate pathway)	GNPTAB
+MONDO:0019148	Wolman disease	CL:7	Cholesterol & lipid trafficking / hydrolysis	LIPA
+MONDO:0019149	cholesteryl ester storage disease	CL:7	Cholesterol & lipid trafficking / hydrolysis	LIPA
+MONDO:0019200	retinitis pigmentosa	CL:2	Glycosaminoglycan (mucopolysaccharide) degradation block	HGSNAT
+MONDO:0019264	alpha-N-acetylgalactosaminidase deficiency type 3	CL:4	Glycoprotein & oligosaccharide degradation block	NAGA
+MONDO:0019346	sialidosis type 1	CL:4	Glycoprotein & oligosaccharide degradation block	NEU1
+MONDO:0019681	juvenile sialidosis type 2	CL:4	Glycoprotein & oligosaccharide degradation block	NEU1
+MONDO:0019682	congenital sialidosis type 2	CL:4	Glycoprotein & oligosaccharide degradation block	NEU1
+MONDO:0100151	nephropathic cystinosis	CL:6	Lysosomal membrane transport & channels	CTNS
+MONDO:0850058	chronic neurovisceral acid sphingomyelinase deficiency	CL:1	Sphingolipid & glycolipid degradation block	SMPD1
+MONDO:0859183	Parkinson disease 24, autosomal dominant, susceptibility to	CL:1	Sphingolipid & glycolipid degradation block	PSAP
+MONDO:0980711	brain small vessel disease 6 with leukoencephalopathy	CL:4	Glycoprotein & oligosaccharide degradation block	CTSA
+MONDO:0981164	retinitis pigmentosa 101	CL:3	Neuronal ceroid lipofuscinosis: membrane & trafficking proteins	CLN3

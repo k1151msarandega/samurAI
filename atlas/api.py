@@ -266,6 +266,20 @@ def gnn():
     return {"model": A.meta.get("gnn"), "nodes": [{"id": i, "label": A.nodes[i]["label"], "cluster": A.nodes[i].get("cluster")} for i in ids], "edges": ed}
 
 
+@r.get("/embeddings")
+def embeddings(vectors: bool = False):
+    """Disease map data from scripts/export_embeddings.py: 2D/3D coordinates (PCA, t-SNE, UMAP), neighbours and predicted mechanism per disease.
+    Per-disease vectors (906 numbers each) are left out unless ?vectors=true."""
+    f = ROOT / "data/remote/embeddings.json"
+    if not f.exists():
+        raise HTTPException(404, "embeddings.json not found; run: python scripts/export_embeddings.py")
+    d = json.loads(f.read_text(encoding="utf-8"))
+    if not vectors:
+        d.pop("vector_terms", None)
+        d["diseases"] = [{k: v for k, v in x.items() if k != "vector"} for x in d["diseases"]]
+    return d
+
+
 @r.get("/pair")
 def pair(a: str, b: str):
     need(a, "disease"); need(b, "disease")

@@ -15,6 +15,7 @@ RUN grep -vE '^(solara|plotly|pandas|anywidget)' requirements.txt > requirements
 COPY atlas ./atlas
 COPY data/graph.json ./data/graph.json
 COPY data/explanations.json* ./data/
+COPY data/remote/embeddings.json* ./data/remote/
 COPY --from=web /web/dist ./web/dist
 RUN mkdir -p /app/data/cache && chmod -R 777 /app/data
 ENV PORT=7860

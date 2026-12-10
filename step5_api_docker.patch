@@ -1,0 +1,37 @@
+diff --git a/Dockerfile b/Dockerfile
+index 93d913f..92319bd 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -15,6 +15,7 @@ RUN grep -vE '^(solara|plotly|pandas|anywidget)' requirements.txt > requirements
+ COPY atlas ./atlas
+ COPY data/graph.json ./data/graph.json
+ COPY data/explanations.json* ./data/
++COPY data/remote/embeddings.json* ./data/remote/
+ COPY --from=web /web/dist ./web/dist
+ RUN mkdir -p /app/data/cache && chmod -R 777 /app/data
+ ENV PORT=7860
+diff --git a/atlas/api.py b/atlas/api.py
+index b0a665a..29e9aff 100644
+--- a/atlas/api.py
++++ b/atlas/api.py
+@@ -266,6 +266,20 @@ def gnn():
+     return {"model": A.meta.get("gnn"), "nodes": [{"id": i, "label": A.nodes[i]["label"], "cluster": A.nodes[i].get("cluster")} for i in ids], "edges": ed}
+ 
+ 
++@r.get("/embeddings")
++def embeddings(vectors: bool = False):
++    """Disease map data from scripts/export_embeddings.py: 2D/3D coordinates (PCA, t-SNE, UMAP), neighbours and predicted mechanism per disease.
++    Per-disease vectors (906 numbers each) are left out unless ?vectors=true."""
++    f = ROOT / "data/remote/embeddings.json"
++    if not f.exists():
++        raise HTTPException(404, "embeddings.json not found; run: python scripts/export_embeddings.py")
++    d = json.loads(f.read_text(encoding="utf-8"))
++    if not vectors:
++        d.pop("vector_terms", None)
++        d["diseases"] = [{k: v for k, v in x.items() if k != "vector"} for x in d["diseases"]]
++    return d
++
++
+ @r.get("/pair")
+ def pair(a: str, b: str):
+     need(a, "disease"); need(b, "disease")
