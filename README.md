@@ -74,7 +74,7 @@ python scripts/build_graph.py                 # claims appear as `claim` edges (
 
 ```bash
 pip install -r requirements.txt
-pip install -r requirements-gnn.txt                 # torch + DGL (https://www.dgl.ai/pages/start.html)
+pip install -r requirements-gnn.txt                 # torch + PyTorch Geometric + umap-learn (evaluation and embeddings only; not needed to run the app)
 export OPENAI_API_KEY=...  GEMINI_API_KEY=...       # peer-review panel: OpenAI + Gemini (+ ANTHROPIC_API_KEY optional)
 export BRIGHTDATA_API_KEY=...  BRIGHTDATA_ZONE=...  # patient-group directories
 python scripts/run_pipeline.py --quick              # smoke run, then without --quick
@@ -90,7 +90,8 @@ uvicorn atlas.api:app --port 8000
 | Regional prevalence | Orphadata | `ingest_extra.py prevalence` |
 | Patient groups | NORD, Global Genes, Orphanet via BrightData | `ingest_extra.py groups` |
 | Claims from abstracts | OpenAI extraction, reviewed by OpenAI + Gemini (+ Claude) | `python -m atlas.llm extract` |
-| Predicted links | DGL GraphSAGE, held-out AUC reported next to a phenotype baseline | `train_gnn.py` |
+| Disease map | 5-nearest-neighbours on symptom similarity (the GraphSAGE model did not beat it) | `export_embeddings.py` |
+| GNN link scores (legacy) | GraphSAGE, held-out AUC reported next to a phenotype baseline | `train_gnn.py` |
 | Explanations | written by OpenAI, reviewed by the panel | `precompute_explanations.py` |
 
 New endpoints: `/disease/{id}/sites?country=`, `/disease/{id}/prevalence`, `/disease/{id}/predictions`, `POST /peer-review`.
@@ -115,6 +116,10 @@ New engine routes: `/search/symptoms` · `/disease/{id}/site-stats` · `/target/
 - **GNN:** GraphSAGE link predictor in PyTorch Geometric (`scripts/train_gnn.py`), trained on the real graph; held-out gene->disease links are removed from message passing.
   Measured over 5 random splits: **GNN AUC 0.70 +/- 0.17 vs phenotype-similarity baseline 0.81 +/- 0.08**. On this small graph (111 gene->disease links, ~11 test links per split) the simple baseline is the better predictor, so GNN output is shown only as a labelled hypothesis (`predicted`). More data (Reactome, ClinVar, PrimeKG) is the way to change that; do not claim otherwise until `scripts/gnn_report.py` says so.
   Predicted-edge scores are percentile ranks among disease pairs, not probabilities.
+- **GNN vs a simple baseline (mechanism task):** predicting each disease's curated mechanism from its symptoms, 107 diseases, 7 classes (classes under 5 diseases pooled into "other"), identical 5-fold x 10-repeat splits for every method. Always guessing the biggest class: 32.7%. 5-nearest-neighbours on IC-weighted symptom similarity: **66.5%**. Logistic regression: 61.8%. GraphSAGE untuned: about 54%; tuned with nested cross-validation: **61.9%**, still about 5 points below 5-NN. Text embeddings (MiniLM, SapBERT) and HPO-hierarchy edges added nothing once the model was regularised. The 95% intervals come from folds and understate the true uncertainty; with 107 diseases, differences under about 3 points are not distinguishable. Disease names state their mechanism, so name-only text controls score 0.70-0.72 and text variants are treated with caution. The link-prediction AUC above rests on about 11 test links per split and should be read as noise.
+- **Disease map:** the Explore > Disease map tab plots each disease by symptom similarity (PCA, UMAP or t-SNE of IC-weighted HPO vectors) and shows its 5-NN mechanism guess, labelled `predicted`. It is for exploration, not evidence or diagnosis; distances in a projection are not real distances. Data: `data/remote/embeddings.json` (HPO release v2026-09-01 hp.obo; the graph metadata records 2026-09-02) served by `/api/embeddings` (vectors hidden unless `?vectors=true`). The runtime image has no torch.
+- **Reproduce the evaluation and the map** (needs Python 3.12 and `requirements-gnn.txt`):
+  `python scripts/build_train_graph.py` · `python scripts/eval_baselines.py` · `python scripts/eval_gnn.py` · `python scripts/eval_gnn_tuned.py` · `python scripts/compare_variants.py` · `python scripts/export_embeddings.py`. Results land in `data/remote/`. Re-run `export_embeddings.py` whenever `graph.json` changes.
 - `python scripts/apply_gnn.py` merges new predictions into an existing graph.json without rebuilding.
 
 
