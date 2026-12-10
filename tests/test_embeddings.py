@@ -50,7 +50,8 @@ def test_scores_are_recorded_and_labelled_predicted():
     assert m["evidence_type"] == "predicted" and "not real distances" in m["caveat"]
     sc = m["scores"]
     assert sc["leave_one_gene_out_accuracy_on_all_diseases"] > sc["majority_class_share"]
-    assert sc["heldout_gene_5nn_accuracy"][0] > sc["heldout_gene_majority_accuracy"][0]
+    assert sc["heldout_gene_fusion_accuracy"][0] > sc["heldout_gene_symptoms_only_accuracy"][0] > sc["heldout_gene_majority_accuracy"][0]
+    assert sc["heldout_gene_fusion_any_match_accuracy"][0] >= sc["heldout_gene_fusion_accuracy"][0]
 
 
 def test_api_route_hides_vectors_by_default():

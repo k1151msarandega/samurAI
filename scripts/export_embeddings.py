@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Step 5: export the data behind the embedding explorer. One command regenerates every output:  python scripts/export_embeddings.py
 
-THE MODEL is the one that scored best in the evaluation (Steps 1-3b): k-nearest-neighbours on IC-weighted symptom similarity (k=5, similarity-weighted
-vote). It has no learned parameters. A GraphSAGE was also evaluated and did NOT beat it (see data/remote/step3_table.md), so no GNN is used here.
-  embedding  : each disease's symptom vector, every annotated symptom weighted by its information content (IC = -log(share of diseases with it))
-  similarity : IC-weighted Jaccard between two diseases (the same measure eval_baselines.py scored)
-  neighbours : the 10 most similar diseases by that similarity
-  prediction : mechanism class of the disease from its 5 nearest diseases that do NOT share a gene with it (leave-one-gene-out). Diseases of the
-               same gene share a mechanism and similar symptoms, so letting them vote inflates accuracy (about 66% vs about 49% when whole genes are held out).
-  map        : PCA on the vectors; t-SNE and UMAP on the distance 1 - similarity. Fixed seeds, parameters recorded in meta.
+THE MODEL (Steps 1-3b and the gene-level experiments): k-nearest-neighbours (k=5, similarity-weighted vote) run on two similarity measures and fused:
+  symptoms     : IC-weighted Jaccard between diseases' symptom sets (every annotated symptom weighted by its information content)
+  gene function: IC-weighted Jaccard between the Reactome pathways and GO terms of each disease's gene(s)
+  fusion       : 0.3 x symptom vote shares + 0.7 x gene-function vote shares; the top class is the guess. No learned parameters.
+A GraphSAGE was also evaluated and did NOT beat k-NN (see data/remote/step3_table.md), so no GNN is used here.
+Gene function is a labelled extra input: the curated mechanism is assigned from the gene, so this part is closer to lookup by gene
+function than to inference from symptoms. The map's POSITIONS and the listed neighbours use symptoms only.
+  prediction : leave-one-GENE-out: neighbours that share a gene with the disease never vote (diseases of one gene share a mechanism, so letting
+               them vote inflates accuracy).
+  scores     : whole genes held out, 5 folds x 10 repeats. Reported single-label, and "any-match" (a guess is right if it equals any class in
+               scripts/label_decisions.py for that gene; those rules were written after seeing errors, so any-match is not a blind result).
+  map        : PCA on the vectors; t-SNE and UMAP on the distance 1 - symptom similarity. Fixed seeds, parameters recorded in meta.
 Mechanism classes are pooled exactly as in the evaluation (classes with < 5 diseases -> "other"). Everything computed here is labelled as predicted/derived.
 
 Writes: data/remote/embeddings.json   data/remote/projector/vectors.tsv + metadata.tsv  (open at https://projector.tensorflow.org/ )
@@ -20,9 +24,13 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eval_baselines import load, ic_jaccard_matrix, MIN_CLASS
+from features import curated, matrix
+from gene_features import gene_sets, grouped_splits
+from label_decisions import DECISIONS
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED, K, N_NEIGHBOURS = 0, 5, 10
+W_SYMPTOM, W_GENE = 0.3, 0.7   # fusion weights; picked after trying 30/70 and 50/50, so the score is slightly optimistic
 TSNE_PARAMS = dict(perplexity=15, init="random", learning_rate="auto")
 UMAP_PARAMS = dict(n_neighbors=10, min_dist=0.3)
 
@@ -57,35 +65,53 @@ def main():
     D = 1.0 - np.where(np.eye(len(ids), dtype=bool), 1.0, S)     # distance; zero on the diagonal
     D = (D + D.T) / 2
 
-    # leave-one-GENE-out 5-NN mechanism class: neighbours sharing a gene with disease i are not allowed to vote
-    groups = np.array([(sorted(nodes[d].get("genes", [])) or [d])[0] for d in ids])
-    pred = []
+    # gene-function similarity and accepted classes
+    _, _, _, dis = curated(a.graph)
+    rs, gs, gene_lists = gene_sets(dis)
+    Xr, _ = matrix(rs); Xg, _ = matrix(gs)
+    Sg = ic_jaccard_matrix(np.hstack([Xr, Xg]))
+    groups = np.array([(sorted(gl) or [d])[0] for gl, d in zip(gene_lists, ids)])
+    assert [n["id"] for n in dis] == list(ids)
+    classes = sorted(set(y)); cidx = {c: k for k, c in enumerate(classes)}
+    accepted = []
     for i in range(len(ids)):
-        ok = np.where(groups != groups[i])[0]
-        top = ok[np.argsort(-S[i, ok])[:K]]; votes = collections.defaultdict(float)
-        for j in top:
-            votes[y[j]] += max(S[i, j], 1e-6)
-        pred.append(max(votes, key=votes.get))
-    pred = np.array(pred)
+        acc = {y[i]}
+        for gn in gene_lists[i]:
+            acc |= {"MECH:" + c for c in DECISIONS.get(gn, ([],))[0] if "MECH:" + c in cidx}
+        accepted.append(acc)
+
+    def vote(S, tr, te):
+        P = np.zeros((len(te), len(classes)))
+        for r, i in enumerate(te):
+            for j in tr[np.argsort(-S[i, tr])[:K]]:
+                P[r, cidx[y[j]]] += max(S[i, j], 1e-6)
+            P[r] /= max(P[r].sum(), 1e-9)
+        return P
+    def guess(tr, te, ws=W_SYMPTOM, wg=W_GENE):
+        P = (ws * vote(S, tr, te) if ws else 0) + (wg * vote(Sg, tr, te) if wg else 0)
+        return np.array(classes)[np.asarray(P).argmax(1)]
+
+    # leave-one-GENE-out guess for every disease (fusion, and symptoms only for comparison)
+    pred = np.empty(len(ids), dtype=object); pred_sym = np.empty(len(ids), dtype=object)
+    for i in range(len(ids)):
+        tr = np.where(groups != groups[i])[0]
+        pred[i] = guess(tr, [i])[0]; pred_sym[i] = guess(tr, [i], 1, 0)[0]
+    pred = pred.astype(str); pred_sym = pred_sym.astype(str)
     loo_acc = float((pred == y).mean())
+    loo_any = float(np.mean([pred[i] in accepted[i] for i in range(len(ids))]))
 
     # honest cross-validation: whole genes held out, 5 folds x 10 repeats (random_state = repeat number)
-    from sklearn.model_selection import StratifiedGroupKFold
-    def knn_vote(tr, te):
-        out = []
-        for i in te:
-            top = tr[np.argsort(-S[i, tr])[:K]]; votes = collections.defaultdict(float)
-            for j in top:
-                votes[y[j]] += max(S[i, j], 1e-6)
-            out.append(max(votes, key=votes.get))
-        return np.array(out)
-    acc_knn, acc_maj = [], []
+    res = collections.defaultdict(list)
     for rep in range(10):
-        c_knn = c_maj = 0
-        for tr, te in StratifiedGroupKFold(5, shuffle=True, random_state=rep).split(np.zeros(len(y)), y, groups):
-            c_knn += int((knn_vote(tr, te) == y[te]).sum())
-            c_maj += int((y[te] == collections.Counter(y[tr]).most_common(1)[0][0]).sum())
-        acc_knn.append(c_knn / len(y)); acc_maj.append(c_maj / len(y))
+        c = collections.Counter()
+        for tr, te in grouped_splits(y, groups, rep):
+            maj = collections.Counter(y[tr]).most_common(1)[0][0]
+            for name, pr in (("fusion", guess(tr, te)), ("symptoms", guess(tr, te, 1, 0)), ("gene", guess(tr, te, 0, 1))):
+                c[name] += int((pr == y[te]).sum())
+            c["fusion_any"] += sum(p in accepted[i] for p, i in zip(guess(tr, te), te))
+            c["majority"] += int((y[te] == maj).sum())
+        for k, v in c.items():
+            res[k].append(v / len(y))
     def ci(v):
         v = np.asarray(v); se = v.std(ddof=1) / np.sqrt(len(v)); return [round(float(v.mean()), 3), round(float(v.mean() - 1.96 * se), 3), round(float(v.mean() + 1.96 * se), 3)]
 
@@ -103,26 +129,32 @@ def main():
         order = [j for j in np.argsort(-S[i]) if j != i][:N_NEIGHBOURS]
         rows.append({"id": d, "label": n["label"], "cluster": n.get("cluster"), "mechanism": m, "mechanism_label": mech_label.get(m, m),
                      "mechanism_class": str(y[i]), "predicted_class": str(pred[i]), "predicted_correct": bool(pred[i] == y[i]),
+                     "predicted_correct_any_match": bool(pred[i] in accepted[i]), "accepted_classes": sorted(accepted[i]),
+                     "predicted_class_symptoms_only": str(pred_sym[i]),
                      "genes": n.get("genes", []), "n_symptoms": int(X[i].sum()),
                      "vector": [round(float(v), 3) for v in V[i]],
                      "coords": {k: [round(float(x), 4) for x in v[i]] for k, v in coords.items()},
                      "neighbors": [{"id": ids[j], "label": nodes[ids[j]]["label"], "similarity": round(float(S[i, j]), 4)} for j in order]})
-    scores = {"leave_one_gene_out_accuracy_on_all_diseases": round(loo_acc, 3), "majority_class_share": round(max(collections.Counter(y).values()) / len(y), 3),
-              "heldout_gene_5nn_accuracy": ci(acc_knn), "heldout_gene_majority_accuracy": ci(acc_maj),
-              "cv_design": "whole genes held out, 5 folds x 10 repeats, 107 diseases; [mean, low, high] of a 95% interval over repeats (understates true uncertainty)"}
+    scores = {"leave_one_gene_out_accuracy_on_all_diseases": round(loo_acc, 3), "leave_one_gene_out_any_match_accuracy": round(loo_any, 3),
+              "majority_class_share": round(max(collections.Counter(y).values()) / len(y), 3),
+              "heldout_gene_fusion_accuracy": ci(res["fusion"]), "heldout_gene_fusion_any_match_accuracy": ci(res["fusion_any"]),
+              "heldout_gene_symptoms_only_accuracy": ci(res["symptoms"]), "heldout_gene_gene_function_only_accuracy": ci(res["gene"]),
+              "heldout_gene_majority_accuracy": ci(res["majority"]),
+              "fusion_weights": {"symptoms": W_SYMPTOM, "gene_function": W_GENE},
+              "cv_design": "whole genes held out, 5 folds x 10 repeats, 107 diseases; [mean, low, high] of a 95% interval over repeats (understates true uncertainty); fusion weights chosen after trying two"}
     bp = Path(a.baselines)
     if bp.exists():  # for transparency only: ordinary folds let diseases of one gene sit on both sides, which inflates accuracy
         sm = json.loads(bp.read_text())["summary"]
         scores["ordinary_fold_5nn_accuracy_inflated"] = [round(v, 3) for v in sm["5-NN weighted symptom similarity"]["acc"]]
     meta = {"created": datetime.date.today().isoformat(), "evidence_type": "predicted",
-            "model": f"{K}-nearest-neighbours on IC-weighted Jaccard symptom similarity (no learned parameters)",
-            "task": "predict a disease's curated mechanism class from its symptoms alone",
+            "model": f"{K}-nearest-neighbours on IC-weighted Jaccard similarity, symptoms and gene function (Reactome + GO) fused 30/70, no learned parameters",
+            "task": "predict a disease's curated mechanism class from its symptoms and the function of its gene",
             "embedding": "IC-weighted symptom incidence vector", "dim": len(terms), "n": len(ids), "similarity": "IC-weighted Jaccard", "neighbours": N_NEIGHBOURS,
             "classes": {k: int(v) for k, v in collections.Counter(y).items()}, "min_class": MIN_CLASS, "scores": scores,
             "projection_params": {"seed": SEED, "pca": "sklearn PCA on the vectors", "tsne": {**TSNE_PARAMS, "metric": "precomputed distance 1 - similarity"},
                                   "umap": {**UMAP_PARAMS, "metric": "precomputed distance 1 - similarity"}, "coordinates": "centred, scaled so max |value| = 1"},
             "graph_built_at": g["meta"].get("built_at"), "hpo_release": g["meta"].get("hpo_release"),
-            "caveat": "Distances in a projection are not real distances. Predicted mechanisms ignore diseases that share a gene with the one being predicted, and are for exploration, not diagnosis."}
+            "caveat": "Distances in a projection are not real distances. Predicted mechanisms ignore diseases that share a gene with the one being predicted, use the disease's gene as an input, and are for exploration, not diagnosis."}
     out = Path(a.out); out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"meta": meta, "vector_terms": terms, "diseases": rows}, ensure_ascii=False), encoding="utf-8")
     pd = Path(a.projector_dir); pd.mkdir(parents=True, exist_ok=True)

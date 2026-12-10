@@ -54,13 +54,14 @@ export default function MapTab() {
 
   return (
     <div className="wrap" style={{ paddingTop: 40 }}>
-      <div className="callout warn"><div><b>A way to look around, not a predictor.</b> Diseases sit close together when their symptoms are similar. The mechanism guess for each disease comes from a simple nearest-neighbour method and is labelled <b>predicted</b>. None of it is evidence.</div></div>
+      <div className="callout warn"><div><b>A way to look around, not a predictor.</b> Diseases sit close together when their symptoms are similar. The mechanism guess for each disease comes from a simple nearest-neighbour method that also uses what its gene does and is labelled <b>predicted</b>. None of it is evidence.</div></div>
 
-      <div className="score" style={{ margin: "32px 0 12px", gridTemplateColumns: "repeat(2, 1fr)" }}>
-        <div className="card"><span>Nearest-neighbour guess</span><b>{pc(sc.heldout_gene_5nn_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>of mechanisms right on genes it has never seen (95% interval {pc(sc.heldout_gene_5nn_accuracy[1])} to {pc(sc.heldout_gene_5nn_accuracy[2])}).</p></div>
-        <div className="card"><span>Always guess the biggest group</span><b>{pc(sc.heldout_gene_majority_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>The bar to beat: no use of symptoms at all.</p></div>
+      <div className="score" style={{ margin: "32px 0 12px", gridTemplateColumns: "repeat(3, 1fr)" }}>
+        <div className="card"><span>Symptoms + gene function</span><b>{pc(sc.heldout_gene_fusion_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>of mechanisms right on genes it has never seen (95% interval {pc(sc.heldout_gene_fusion_accuracy[1])} to {pc(sc.heldout_gene_fusion_accuracy[2])}). This is the guess shown on the map.</p></div>
+        <div className="card"><span>Symptoms alone</span><b>{pc(sc.heldout_gene_symptoms_only_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>Same test, using only the symptom list.</p></div>
+        <div className="card"><span>Always guess the biggest group</span><b>{pc(sc.heldout_gene_majority_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>The bar to beat: no use of the data at all.</p></div>
       </div>
-      <p className="fine" style={{ maxWidth: "70ch" }}>How the guess works: for each disease, find the 5 most similar diseases by symptoms (rare symptoms count for more), ignoring any that share its gene, and take the mechanism most of them share. Scores come from hiding every disease of a gene at a time, so the guess never leans on a disease's own gene-mates, which share its mechanism. The mechanism it is checked against comes from the disease's gene, not from symptoms. Symptoms alone are a weak guide: adding what each gene does raises accuracy to roughly 70%, and that is described in the README, not shown on this page.</p>
+      <p className="fine" style={{ maxWidth: "70ch" }}>How the guess works: for each disease, find the 5 most similar diseases twice, once by shared symptoms (rare symptoms count for more) and once by what their genes do (pathways and functions), ignoring any disease that shares its gene. The two votes are combined, weighting gene function more (70/30, a weight chosen after trying two, so the score is slightly optimistic). Scores come from hiding every disease of a gene at a time. <b>Gene function is an extra input, not a symptom result:</b> the curated mechanism is itself assigned from the gene, so this is closer to looking up what a gene does than to working out a mechanism from symptoms, which alone reach only {pc(sc.heldout_gene_symptoms_only_accuracy[0])}. Counting a guess as right if it matches any mechanism a gene is documented to act through (nine genes have more than one, from rules written after seeing the model's mistakes, so not a blind test), it is {pc(sc.heldout_gene_fusion_any_match_accuracy[0])} right.</p>
 
       <h2 style={{ margin: "48px 0 8px" }}>Explore the {rows.length} diseases</h2>
       <p className="muted" style={{ marginBottom: 22 }}>Click a dot to see its most similar diseases and how the guess compares with the curated mechanism. Colour = mechanism group.</p>
@@ -98,7 +99,7 @@ export default function MapTab() {
             {s && <span><svg viewBox="0 0 24 8"><circle cx="12" cy="4" r="3.2" fill="none" stroke="var(--ink)" strokeWidth="1.2" strokeDasharray="2 2" /></svg>10 most similar by symptoms</span>}
           </div>
           <div className="figcap" style={{ margin: 0, padding: "12px 16px 14px" }}>
-            <b>FIG. 01</b> · Diseases placed by symptom similarity ({proj_label} of HPO symptom profiles, rarer symptoms weighted more). Source: HPO release {meta.hpo_release}; curated gene-to-mechanism assignments (flagged unverified). Model: 5-nearest-neighbour guess of mechanism, {pc(sc.heldout_gene_5nn_accuracy[0])} right on genes it has not seen, against {pc(sc.heldout_gene_majority_accuracy[0])} for always guessing the biggest group. Distances in a projection are not real distances.
+            <b>FIG. 01</b> · Diseases placed by symptom similarity ({proj_label} of HPO symptom profiles, rarer symptoms weighted more). Source: HPO release {meta.hpo_release}; curated gene-to-mechanism assignments (flagged unverified). Model: 5-nearest-neighbour guess of mechanism from symptoms and gene function, {pc(sc.heldout_gene_fusion_accuracy[0])} right on genes it has not seen (symptoms alone {pc(sc.heldout_gene_symptoms_only_accuracy[0])}), against {pc(sc.heldout_gene_majority_accuracy[0])} for always guessing the biggest group. Positions use symptoms only. Distances in a projection are not real distances.
             <div><button type="button" className="toggle" aria-expanded={table} onClick={() => setTable(!table)}>{table ? "Hide data table ↑" : "Show data table ↓"}</button></div>
             {table && (
               <div className="tscroll" style={{ marginTop: 12, maxHeight: 360, overflowY: "auto" }}>
@@ -118,8 +119,8 @@ export default function MapTab() {
               {s.genes.length > 0 && <div className="chips" style={{ marginBottom: 14 }}>{s.genes.map((g: string) => <a key={g} className="chip sm" href={href("gene", g)}>{g}</a>)}</div>}
               <h4 style={{ margin: "0 0 4px" }}>Mechanism</h4>
               <p className="small" style={{ margin: "0 0 6px" }}>Curated (from its gene): <b>{s.mechanism_label}</b></p>
-              <p className="small" style={{ margin: "0 0 6px" }}>Guess from symptoms alone: <b>{mechName.get(s.predicted_class) ?? s.predicted_class}</b> <EvidenceBadge type="predicted" /></p>
-              <p className="fine" style={{ margin: "0 0 16px" }}>{s.predicted_correct ? "The guess agrees with the curated mechanism." : "The guess disagrees: this disease's symptoms look more like those of another group. The curated mechanism comes from the gene, so it is the one to rely on."}</p>
+              <p className="small" style={{ margin: "0 0 6px" }}>Guess from symptoms and gene function: <b>{mechName.get(s.predicted_class) ?? s.predicted_class}</b> <EvidenceBadge type="predicted" /></p>
+              <p className="fine" style={{ margin: "0 0 16px" }}>{s.predicted_correct ? "The guess agrees with the curated mechanism." : "The guess disagrees with the curated mechanism, which comes from the gene and is the one to rely on." + (s.predicted_correct_any_match ? " It matches another mechanism that this gene is documented to act through." : "")}</p>
               <h4 style={{ margin: "0 0 4px" }}>Most similar by symptoms</h4>
               <p className="fine" style={{ margin: "0 0 8px" }}>Similarity is shared symptoms, rarer ones counting more. The guess uses the five most similar diseases that do not share this gene.</p>
               {s.neighbors.map((n: J, i: number) => (
