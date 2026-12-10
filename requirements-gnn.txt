@@ -1,3 +1,5 @@
 torch>=2.2
 torch_geometric>=2.5
 numpy
+scikit-learn
+scipy
