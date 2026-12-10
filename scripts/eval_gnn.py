@@ -64,11 +64,11 @@ def load_text(encoder, mode):
 class SageNet(nn.Module):
     """2-layer GraphSAGE. Per node: learned vector where id_mask=1, projected text vector where txt_mask=1, plus a node-type vector.
     Diseases/genes get neither: they are represented only by what they connect to."""
-    def __init__(self, n, n_types, tid, id_mask, dim, out=None, feat=None, txt_mask=None):
+    def __init__(self, n, n_types, tid, id_mask, dim, out=None, feat=None, txt_mask=None, p_drop=0.2):
         super().__init__()
         self.emb, self.temb = nn.Embedding(n, dim), nn.Embedding(n_types, dim)
         self.c1, self.c2 = SAGEConv(dim, dim, aggr="mean"), SAGEConv(dim, dim, aggr="mean")
-        self.drop = nn.Dropout(0.2)
+        self.drop = nn.Dropout(p_drop)
         self.head = nn.Linear(dim, out) if out else None
         self.proj = nn.Linear(feat.shape[1], dim) if feat is not None else None
         self.register_buffer("tid", tid); self.register_buffer("mask", id_mask)

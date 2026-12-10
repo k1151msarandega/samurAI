@@ -16,6 +16,8 @@
 | GNN variant C | 0.535 [0.508, 0.563] | 0.462 [0.427, 0.498] | -0.007 [-0.043, +0.029] | 0.659 [0.556, 0.763] | +0.006 [-0.109, +0.120] |
 | GNN variant D_minilm_full | 0.529 [0.498, 0.561] | 0.458 [0.424, 0.492] | -0.013 [-0.050, +0.024] | 0.679 [0.585, 0.773] | +0.026 [-0.066, +0.118] |
 | GNN variant D_sapbert_full | 0.532 [0.505, 0.559] | 0.476 [0.443, 0.509] | -0.010 [-0.047, +0.026] | 0.615 [0.519, 0.711] | -0.038 [-0.154, +0.078] |
+| GNN TUNED (nested CV, 5-seed ensemble) variant A | 0.619 [0.595, 0.644] | 0.535 [0.504, 0.567] | +0.077 [+0.051, +0.103] | not run |  |
+| GNN TUNED (nested CV, 5-seed ensemble) variant B_sapbert_full | 0.612 [0.584, 0.640] | 0.544 [0.508, 0.580] | +0.070 [+0.040, +0.099] | not run |  |
 | link baseline: phenotype similarity |  |  |  | 0.739 [0.696, 0.782] |  |
 
-Mechanism task: 107 diseases, 5-fold x 10 repeats, identical folds for every row. Intervals are 95% over folds; folds reuse the same diseases, so they are narrower than the true uncertainty. Link task: 20 random splits, ~11 test links each. A: random symptom vectors; B: text vectors; C: + HPO hierarchy; D: text + hierarchy. 'NAME-ONLY' reads the disease name, which states the mechanism, and is not a fair control.
+Mechanism task: 107 diseases, 5-fold x 10 repeats, identical folds for every row. Intervals are 95% over folds; folds reuse the same diseases, so they are narrower than the true uncertainty. Link task: 20 random splits, ~11 test links each. A: random symptom vectors; B: text vectors; C: + HPO hierarchy; D: text + hierarchy. TUNED rows use scripts/eval_gnn_tuned.py (settings picked by inner CV inside each training fold). 'NAME-ONLY' reads the disease name, which states the mechanism, and is not a fair control.
