@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Step 5: export the data behind the embedding explorer. One command regenerates every output:  python scripts/export_embeddings.py
 
-THE MODEL (Steps 1-3b and the gene-level experiments): k-nearest-neighbours (k=5, similarity-weighted vote) run on two similarity measures and fused:
-  symptoms     : IC-weighted Jaccard between diseases' symptom sets (every annotated symptom weighted by its information content)
-  gene function: IC-weighted Jaccard between the Reactome pathways and GO terms of each disease's gene(s)
-  fusion       : 0.3 x symptom vote shares + 0.7 x gene-function vote shares; the top class is the guess. No learned parameters.
-A GraphSAGE was also evaluated and did NOT beat k-NN (see data/remote/step3_table.md), so no GNN is used here.
-Gene function is a labelled extra input: the curated mechanism is assigned from the gene, so this part is closer to lookup by gene
-function than to inference from symptoms. The map's POSITIONS and the listed neighbours use symptoms only.
+THE MODEL: balanced logistic regression (C=1) on three binary feature blocks: each disease's FULL HPO symptom set (data/raw/phenotype.hpoa, not the
+top-15 stored in graph.json), and the Reactome pathways and GO terms of its gene(s). No learned embedding. A GraphSAGE was also evaluated and did NOT beat
+simple baselines (see data/remote/step3_table.md), so no GNN is used here. The 30/70 kNN fusion of symptom and gene similarity (about 69% single-label,
+81% any-match) is scored beside it in meta.scores.
+Gene function is a labelled extra input: the curated mechanism is assigned from the gene, so this part is closer to lookup by gene function than to
+inference from symptoms. The map's POSITIONS and the listed neighbours use symptoms only (IC-weighted Jaccard, top-15 symptoms in the graph).
   prediction : leave-one-GENE-out: neighbours that share a gene with the disease never vote (diseases of one gene share a mechanism, so letting
                them vote inflates accuracy).
   scores     : whole genes held out, 5 folds x 10 repeats. Reported single-label, and "any-match" (a guess is right if it equals any class in
@@ -20,16 +19,19 @@ Writes: data/remote/embeddings.json   data/remote/projector/vectors.tsv + metada
 import argparse, collections, datetime, json, sys
 from pathlib import Path
 
+import warnings
 import numpy as np
+from sklearn.linear_model import LogisticRegression
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eval_baselines import load, ic_jaccard_matrix, MIN_CLASS
-from features import curated, matrix
+from features import curated, curated_full, matrix
 from gene_features import gene_sets, grouped_splits
 from label_decisions import DECISIONS
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED, K, N_NEIGHBOURS = 0, 5, 10
+LR_C = 1.0                     # logistic regression strength; picked from a small grid of 12 settings, so scores are slightly optimistic
 W_SYMPTOM, W_GENE = 0.3, 0.7   # fusion weights; picked after trying 30/70 and 50/50, so the score is slightly optimistic
 TSNE_PARAMS = dict(perplexity=15, init="random", learning_rate="auto")
 UMAP_PARAMS = dict(n_neighbors=10, min_dist=0.3)
@@ -70,6 +72,8 @@ def main():
     rs, gs, gene_lists = gene_sets(dis)
     Xr, _ = matrix(rs); Xg, _ = matrix(gs)
     Sg = ic_jaccard_matrix(np.hstack([Xr, Xg]))
+    _, Xsym_full, _, _ = curated_full(a.graph)
+    Flr = np.hstack([Xsym_full, Xr, Xg])
     groups = np.array([(sorted(gl) or [d])[0] for gl, d in zip(gene_lists, ids)])
     assert [n["id"] for n in dis] == list(ids)
     classes = sorted(set(y)); cidx = {c: k for k, c in enumerate(classes)}
@@ -91,14 +95,22 @@ def main():
         P = (ws * vote(S, tr, te) if ws else 0) + (wg * vote(Sg, tr, te) if wg else 0)
         return np.array(classes)[np.asarray(P).argmax(1)]
 
+    def lr_guess(tr, te, F=None):
+        F = Flr if F is None else F
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            m = LogisticRegression(C=LR_C, class_weight="balanced", max_iter=3000).fit(F[tr], y[tr])
+        return m.predict(F[te])
+
     # leave-one-GENE-out guess for every disease (fusion, and symptoms only for comparison)
-    pred = np.empty(len(ids), dtype=object); pred_sym = np.empty(len(ids), dtype=object)
-    for i in range(len(ids)):
-        tr = np.where(groups != groups[i])[0]
-        pred[i] = guess(tr, [i])[0]; pred_sym[i] = guess(tr, [i], 1, 0)[0]
-    pred = pred.astype(str); pred_sym = pred_sym.astype(str)
+    pred = np.empty(len(ids), dtype=object); pred_sym = np.empty(len(ids), dtype=object); pred_fus = np.empty(len(ids), dtype=object)
+    for gname in sorted(set(groups)):
+        te = np.where(groups == gname)[0]; tr = np.where(groups != gname)[0]
+        pred[te] = lr_guess(tr, te); pred_sym[te] = guess(tr, te, 1, 0); pred_fus[te] = guess(tr, te)
+    pred = pred.astype(str); pred_sym = pred_sym.astype(str); pred_fus = pred_fus.astype(str)
     loo_acc = float((pred == y).mean())
     loo_any = float(np.mean([pred[i] in accepted[i] for i in range(len(ids))]))
+    loo_fus, loo_fus_any = float((pred_fus == y).mean()), float(np.mean([pred_fus[i] in accepted[i] for i in range(len(ids))]))
 
     # honest cross-validation: whole genes held out, 5 folds x 10 repeats (random_state = repeat number)
     res = collections.defaultdict(list)
@@ -109,6 +121,7 @@ def main():
             for name, pr in (("fusion", guess(tr, te)), ("symptoms", guess(tr, te, 1, 0)), ("gene", guess(tr, te, 0, 1))):
                 c[name] += int((pr == y[te]).sum())
             c["fusion_any"] += sum(p in accepted[i] for p, i in zip(guess(tr, te), te))
+            plr = lr_guess(tr, te); c["lr"] += int((plr == y[te]).sum()); c["lr_any"] += sum(p in accepted[i] for p, i in zip(plr, te))
             c["majority"] += int((y[te] == maj).sum())
         for k, v in c.items():
             res[k].append(v / len(y))
@@ -130,24 +143,26 @@ def main():
         rows.append({"id": d, "label": n["label"], "cluster": n.get("cluster"), "mechanism": m, "mechanism_label": mech_label.get(m, m),
                      "mechanism_class": str(y[i]), "predicted_class": str(pred[i]), "predicted_correct": bool(pred[i] == y[i]),
                      "predicted_correct_any_match": bool(pred[i] in accepted[i]), "accepted_classes": sorted(accepted[i]),
-                     "predicted_class_symptoms_only": str(pred_sym[i]),
+                     "predicted_class_symptoms_only": str(pred_sym[i]), "predicted_class_fusion": str(pred_fus[i]),
                      "genes": n.get("genes", []), "n_symptoms": int(X[i].sum()),
                      "vector": [round(float(v), 3) for v in V[i]],
                      "coords": {k: [round(float(x), 4) for x in v[i]] for k, v in coords.items()},
                      "neighbors": [{"id": ids[j], "label": nodes[ids[j]]["label"], "similarity": round(float(S[i, j]), 4)} for j in order]})
     scores = {"leave_one_gene_out_accuracy_on_all_diseases": round(loo_acc, 3), "leave_one_gene_out_any_match_accuracy": round(loo_any, 3),
               "majority_class_share": round(max(collections.Counter(y).values()) / len(y), 3),
+              "heldout_gene_lr_accuracy": ci(res["lr"]), "heldout_gene_lr_any_match_accuracy": ci(res["lr_any"]),
+              "leave_one_gene_out_fusion_accuracy": round(loo_fus, 3), "leave_one_gene_out_fusion_any_match_accuracy": round(loo_fus_any, 3),
               "heldout_gene_fusion_accuracy": ci(res["fusion"]), "heldout_gene_fusion_any_match_accuracy": ci(res["fusion_any"]),
               "heldout_gene_symptoms_only_accuracy": ci(res["symptoms"]), "heldout_gene_gene_function_only_accuracy": ci(res["gene"]),
               "heldout_gene_majority_accuracy": ci(res["majority"]),
-              "fusion_weights": {"symptoms": W_SYMPTOM, "gene_function": W_GENE},
-              "cv_design": "whole genes held out, 5 folds x 10 repeats, 107 diseases; [mean, low, high] of a 95% interval over repeats (understates true uncertainty); fusion weights chosen after trying two"}
+              "fusion_weights": {"symptoms": W_SYMPTOM, "gene_function": W_GENE}, "lr_c": LR_C,
+              "cv_design": "whole genes held out, 5 folds x 10 repeats, 107 diseases; [mean, low, high] of a 95% interval over repeats (understates true uncertainty); model settings (LR strength, fusion weights) chosen after trying a few, so scores are slightly optimistic"}
     bp = Path(a.baselines)
     if bp.exists():  # for transparency only: ordinary folds let diseases of one gene sit on both sides, which inflates accuracy
         sm = json.loads(bp.read_text())["summary"]
         scores["ordinary_fold_5nn_accuracy_inflated"] = [round(v, 3) for v in sm["5-NN weighted symptom similarity"]["acc"]]
     meta = {"created": datetime.date.today().isoformat(), "evidence_type": "predicted",
-            "model": f"{K}-nearest-neighbours on IC-weighted Jaccard similarity, symptoms and gene function (Reactome + GO) fused 30/70, no learned parameters",
+            "model": "balanced logistic regression on full HPO symptom set + Reactome pathways + GO terms of the gene(s)",
             "task": "predict a disease's curated mechanism class from its symptoms and the function of its gene",
             "embedding": "IC-weighted symptom incidence vector", "dim": len(terms), "n": len(ids), "similarity": "IC-weighted Jaccard", "neighbours": N_NEIGHBOURS,
             "classes": {k: int(v) for k, v in collections.Counter(y).items()}, "min_class": MIN_CLASS, "scores": scores,

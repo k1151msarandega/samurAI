@@ -54,14 +54,15 @@ export default function MapTab() {
 
   return (
     <div className="wrap" style={{ paddingTop: 40 }}>
-      <div className="callout warn"><div><b>A way to look around, not a predictor.</b> Diseases sit close together when their symptoms are similar. The mechanism guess for each disease comes from a simple nearest-neighbour method that also uses what its gene does and is labelled <b>predicted</b>. None of it is evidence.</div></div>
+      <div className="callout warn"><div><b>A way to look around, not a predictor.</b> Each dot is a disease, placed near others with similar symptoms. The mechanism guess is labelled <b>predicted</b> and is not evidence.</div></div>
 
-      <div className="score" style={{ margin: "32px 0 12px", gridTemplateColumns: "repeat(3, 1fr)" }}>
-        <div className="card"><span>Symptoms + gene function</span><b>{pc(sc.heldout_gene_fusion_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>of mechanisms right on genes it has never seen (95% interval {pc(sc.heldout_gene_fusion_accuracy[1])} to {pc(sc.heldout_gene_fusion_accuracy[2])}). This is the guess shown on the map.</p></div>
-        <div className="card"><span>Symptoms alone</span><b>{pc(sc.heldout_gene_symptoms_only_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>Same test, using only the symptom list.</p></div>
-        <div className="card"><span>Always guess the biggest group</span><b>{pc(sc.heldout_gene_majority_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>The bar to beat: no use of the data at all.</p></div>
+      <div className="score" style={{ margin: "32px 0 12px", gridTemplateColumns: "repeat(2, 1fr)" }}>
+        <div className="card"><span>Symptoms + gene function</span><b>{pc(sc.heldout_gene_lr_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>The guess on the map, scored on genes it has never seen.</p></div>
+        <div className="card"><span>Counting any documented mechanism</span><b>{pc(sc.heldout_gene_lr_any_match_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>Same guess, right if it matches any mechanism the gene is documented to act through (9 genes have more than one). Those rules were written after seeing the model's mistakes.</p></div>
+        <div className="card"><span>Symptoms alone</span><b>{pc(sc.heldout_gene_symptoms_only_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>Same test, nearest-neighbour on symptoms only.</p></div>
+        <div className="card"><span>Always the biggest group</span><b>{pc(sc.heldout_gene_majority_accuracy[0])}</b><p className="fine" style={{ margin: 0 }}>The bar to beat.</p></div>
       </div>
-      <p className="fine" style={{ maxWidth: "70ch" }}>How the guess works: for each disease, find the 5 most similar diseases twice, once by shared symptoms (rare symptoms count for more) and once by what their genes do (pathways and functions), ignoring any disease that shares its gene. The two votes are combined, weighting gene function more (70/30, a weight chosen after trying two, so the score is slightly optimistic). Scores come from hiding every disease of a gene at a time. <b>Gene function is an extra input, not a symptom result:</b> the curated mechanism is itself assigned from the gene, so this is closer to looking up what a gene does than to working out a mechanism from symptoms, which alone reach only {pc(sc.heldout_gene_symptoms_only_accuracy[0])}. Counting a guess as right if it matches any mechanism a gene is documented to act through (nine genes have more than one, from rules written after seeing the model's mistakes, so not a blind test), it is {pc(sc.heldout_gene_fusion_any_match_accuracy[0])} right.</p>
+      <p className="fine" style={{ maxWidth: "70ch" }}>The guess is a logistic regression trained on each disease's full symptom list and on what its gene does (pathways and functions), scored by hiding every disease of a gene at a time. Because the curated mechanism comes from the gene, gene function does most of the work.</p>
 
       <h2 style={{ margin: "48px 0 8px" }}>Explore the {rows.length} diseases</h2>
       <p className="muted" style={{ marginBottom: 22 }}>Click a dot to see its most similar diseases and how the guess compares with the curated mechanism. Colour = mechanism group.</p>
@@ -99,7 +100,7 @@ export default function MapTab() {
             {s && <span><svg viewBox="0 0 24 8"><circle cx="12" cy="4" r="3.2" fill="none" stroke="var(--ink)" strokeWidth="1.2" strokeDasharray="2 2" /></svg>10 most similar by symptoms</span>}
           </div>
           <div className="figcap" style={{ margin: 0, padding: "12px 16px 14px" }}>
-            <b>FIG. 01</b> · Diseases placed by symptom similarity ({proj_label} of HPO symptom profiles, rarer symptoms weighted more). Source: HPO release {meta.hpo_release}; curated gene-to-mechanism assignments (flagged unverified). Model: 5-nearest-neighbour guess of mechanism from symptoms and gene function, {pc(sc.heldout_gene_fusion_accuracy[0])} right on genes it has not seen (symptoms alone {pc(sc.heldout_gene_symptoms_only_accuracy[0])}), against {pc(sc.heldout_gene_majority_accuracy[0])} for always guessing the biggest group. Positions use symptoms only. Distances in a projection are not real distances.
+            <b>FIG. 01</b> · Diseases placed by symptom similarity ({proj_label} of HPO symptom profiles, rarer symptoms weighted more). Source: HPO release {meta.hpo_release}; curated gene-to-mechanism assignments (flagged unverified). Model: logistic-regression guess of mechanism from symptoms and gene function, {pc(sc.heldout_gene_lr_accuracy[0])} right on genes it has not seen, against {pc(sc.heldout_gene_majority_accuracy[0])} for always guessing the biggest group. Distances in a projection are not real distances.
             <div><button type="button" className="toggle" aria-expanded={table} onClick={() => setTable(!table)}>{table ? "Hide data table ↑" : "Show data table ↓"}</button></div>
             {table && (
               <div className="tscroll" style={{ marginTop: 12, maxHeight: 360, overflowY: "auto" }}>
