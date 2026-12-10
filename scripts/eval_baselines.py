@@ -9,13 +9,14 @@ Classes with < MIN_CLASS diseases are merged into "other" (decided from class co
 Folds: stratified k-fold repeated R times, fixed seeds. Every method sees identical folds, so differences are paired.
 Run: python scripts/eval_baselines.py [--folds 5 --repeats 10] -> data/remote/eval_mechanism_baselines.json
 """
-import argparse, collections, json, math
+import argparse, collections, json, math, warnings
 from pathlib import Path
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score
 from sklearn.model_selection import RepeatedStratifiedKFold
 
+warnings.filterwarnings("ignore", category=FutureWarning)   # sklearn 1.10 deprecation notice for LogisticRegression(C=...)
 ROOT = Path(__file__).resolve().parent.parent
 MIN_CLASS = 5  # smaller mechanism classes (CHOLESTEROL, TARGETING, GLYCOGEN, SULFATASE_ACT) are pooled as "other"
 

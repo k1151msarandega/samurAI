@@ -13,14 +13,16 @@ Hyper-parameters (dim 64, lr 0.01, wd 1e-4, dropout 0.2, epochs) are fixed here 
 Run: python scripts/eval_baselines.py && python scripts/eval_gnn.py      (add --quick for a fast smoke test)
 Writes data/remote/eval_gnn_results.json
 """
-import argparse, collections, json, math, random, sys
+import argparse, collections, json, math, random, sys, warnings
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eval_baselines import load            # labels, symptom matrix, class pooling
-from train_gnn import prepare, auc, MP_TYPES  # numpy-only helpers (torch is imported lazily inside train_gnn.main)
+import train_gnn as TG                  # numpy-only helpers (torch is imported lazily inside train_gnn.main)
+from train_gnn import prepare, auc, MP_TYPES
+HIER_TYPES = ("phenotype_is_a", "disease_has_phenotype_inferred")   # edges added by scripts/build_train_graph.py (variant C)
 
 try:
     import torch, torch.nn as nn, torch.nn.functional as F
@@ -70,6 +72,25 @@ def mech_setup(X):
     return ei, tid, mask, n_dis, n_dis + n_ph
 
 
+def mech_setup_hier(train_graph_path, ids):
+    """Variant C: disease--symptom edges + inferred disease--ancestor edges + symptom is_a edges, from data/remote/train_graph.json."""
+    tg = json.loads(Path(train_graph_path).read_text(encoding="utf-8"))
+    dix = {d: i for i, d in enumerate(ids)}
+    ph = [n["id"] for n in tg["nodes"] if n["type"] == "phenotype"]
+    pix = {t: len(ids) + i for i, t in enumerate(ph)}
+    pairs = []
+    for e in tg["edges"]:
+        if e["type"] in ("disease_has_phenotype", "disease_has_phenotype_inferred") and e["source"] in dix and e["target"] in pix:
+            pairs.append((dix[e["source"]], pix[e["target"]]))
+        elif e["type"] == "phenotype_is_a" and e["source"] in pix and e["target"] in pix:
+            pairs.append((pix[e["source"]], pix[e["target"]]))
+    n_all = len(ids) + len(ph)
+    ei = to_undirected(torch.tensor(pairs, dtype=torch.long).t().contiguous(), num_nodes=n_all)
+    tid = torch.tensor([0] * len(ids) + [1] * len(ph))
+    mask = torch.tensor([[0.0]] * len(ids) + [[1.0]] * len(ph))
+    return ei, tid, mask, len(ids), n_all
+
+
 def mech_fold(setup, y_idx, n_cls, tr, te, a, seed):
     ei, tid, mask, n_dis, n_all = setup
     torch.manual_seed(seed); np.random.seed(seed)
@@ -89,9 +110,9 @@ def mech_fold(setup, y_idx, n_cls, tr, te, a, seed):
 
 
 def run_primary(a):
-    ids, X, y, cnt = load(a.graph)
+    ids, X, y, cnt = load(a.graph)   # labels always come from the app graph; only the model's INPUT edges differ by variant
     classes = sorted(set(y)); y_idx = np.array([classes.index(c) for c in y])
-    setup = mech_setup(X)
+    setup = mech_setup(X) if a.variant == "A" else mech_setup_hier(a.train_graph, ids)
     rskf = RepeatedStratifiedKFold(n_splits=a.folds, n_repeats=a.repeats, random_state=0)   # identical to eval_baselines.py
     rows = []
     for f, (tr, te) in enumerate(rskf.split(X, y)):
@@ -159,7 +180,9 @@ def link_split(graph, seed, a):
 
 
 def run_secondary(a):
-    graph = json.loads(Path(a.graph).read_text(encoding="utf-8"))
+    if a.variant == "C":
+        TG.MP_TYPES = tuple(MP_TYPES) + HIER_TYPES          # prepare() reads this module-level list at call time
+    graph = json.loads(Path(a.train_graph if a.variant == "C" else a.graph).read_text(encoding="utf-8"))
     rows = []
     for s in range(1, a.splits + 1):
         g, b, nt = link_split(graph, s, a)
@@ -175,18 +198,22 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--graph", default=str(ROOT / "data/graph.json"))
     ap.add_argument("--baselines", default=str(ROOT / "data/remote/eval_mechanism_baselines.json"))
-    ap.add_argument("--out", default=str(ROOT / "data/remote/eval_gnn_results.json"))
+    ap.add_argument("--out", default=None)
     ap.add_argument("--folds", type=int, default=5); ap.add_argument("--repeats", type=int, default=10)
     ap.add_argument("--splits", type=int, default=20)
     ap.add_argument("--dim", type=int, default=64)
     ap.add_argument("--mech-epochs", type=int, default=100); ap.add_argument("--link-epochs", type=int, default=150)
+    ap.add_argument("--variant", choices=["A", "C"], default="A", help="A = current (random symptom vectors, no hierarchy); C = + HPO hierarchy")
+    ap.add_argument("--train-graph", default=str(ROOT / "data/remote/train_graph.json"))
     ap.add_argument("--quick", action="store_true")
     a = ap.parse_args()
+    if a.out is None:
+        a.out = str(ROOT / ("data/remote/eval_gnn_results.json" if a.variant == "A" else f"data/remote/eval_gnn_results_{a.variant}.json"))
     if a.quick:
         a.repeats, a.splits, a.mech_epochs, a.link_epochs = 1, 2, 30, 30
-    print(f"PRIMARY: disease -> mechanism, {a.folds}-fold x {a.repeats}, {a.mech_epochs} epochs")
+    print(f"VARIANT {a.variant}   PRIMARY: disease -> mechanism, {a.folds}-fold x {a.repeats}, {a.mech_epochs} epochs")
     prim = run_primary(a)
-    print(f"  GNN (variant A)  acc {prim['acc'][0]:.3f} [{prim['acc'][1]:.3f},{prim['acc'][2]:.3f}]  macro-F1 {prim['macro_f1'][0]:.3f} [{prim['macro_f1'][1]:.3f},{prim['macro_f1'][2]:.3f}]")
+    print(f"  GNN (variant {a.variant})  acc {prim['acc'][0]:.3f} [{prim['acc'][1]:.3f},{prim['acc'][2]:.3f}]  macro-F1 {prim['macro_f1'][0]:.3f} [{prim['macro_f1'][1]:.3f},{prim['macro_f1'][2]:.3f}]")
     for m, d in prim.get("paired_vs_baselines", {}).items():
         x = d["acc_diff_gnn_minus_baseline"]
         print(f"    paired acc diff vs {m:42s} {x[0]:+.3f} [{x[1]:+.3f},{x[2]:+.3f}]")
@@ -194,6 +221,15 @@ def main():
     sec = run_secondary(a)
     print(f"  GNN AUC {sec['gnn_auc'][0]:.3f} [{sec['gnn_auc'][1]:.3f},{sec['gnn_auc'][2]:.3f}]   baseline {sec['baseline_auc'][0]:.3f} [{sec['baseline_auc'][1]:.3f},{sec['baseline_auc'][2]:.3f}]")
     d = sec["paired_diff_gnn_minus_baseline"]; print(f"  paired diff {d[0]:+.3f} [{d[1]:+.3f},{d[2]:+.3f}]")
+    ref = ROOT / "data/remote/eval_gnn_results.json"
+    if a.variant != "A" and ref.exists() and not a.quick:
+        A = json.loads(ref.read_text())
+        pa = [r["acc"] - b["acc"] for r, b in zip(prim["per_fold"], A["primary_mechanism"]["per_fold"])]
+        pf = [r["macro_f1"] - b["macro_f1"] for r, b in zip(prim["per_fold"], A["primary_mechanism"]["per_fold"])]
+        pl = [x["gnn"] - y["gnn"] for x, y in zip(sec["per_split"], A["secondary_gene_links"]["per_split"])]
+        prim["paired_vs_variant_A"] = {"acc_diff": tci(pa), "macro_f1_diff": tci(pf)}
+        sec["paired_vs_variant_A"] = {"auc_diff": tci(pl)}
+        print(f"\nVariant {a.variant} minus variant A (paired): mechanism acc {tci(pa)[0]:+.3f} [{tci(pa)[1]:+.3f},{tci(pa)[2]:+.3f}]   link AUC {tci(pl)[0]:+.3f} [{tci(pl)[1]:+.3f},{tci(pl)[2]:+.3f}]")
     Path(a.out).write_text(json.dumps({"primary_mechanism": prim, "secondary_gene_links": sec, "settings": vars(a)}, indent=1))
     print("wrote", a.out)
 
