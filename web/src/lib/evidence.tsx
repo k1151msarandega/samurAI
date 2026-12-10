@@ -10,7 +10,7 @@ export const EVIDENCE: Record<EvKey, { label: string; hint: string; dash: string
   inferred: { label: "Inferred", hint: "Worked out by the atlas from shared features. A hypothesis.", dash: "5 4", tier: "hypothesis" },
   text_matched: { label: "Keyword match", hint: "Found by keyword search, not confirmed.", dash: "1.5 3.5", tier: "hypothesis" },
   extracted: { label: "AI-extracted", hint: "Read from a paper by AI and not checked by a person.", dash: "8 3 2 3", tier: "hypothesis" },
-  predicted: { label: "Predicted (GNN)", hint: "A graph neural network's guess. Not evidence.", dash: "2 4", tier: "hypothesis" },
+  predicted: { label: "Predicted", hint: "A model's guess. Not evidence.", dash: "2 4", tier: "hypothesis" },
 };
 
 export const ev = (t: string) => EVIDENCE[t as EvKey] ?? { label: t, hint: "", dash: "", tier: "hypothesis" as const };

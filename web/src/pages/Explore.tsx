@@ -6,9 +6,9 @@ import Heatmap from "../components/Heatmap";
 import { Bar, Dot, ErrorBox, Loading } from "../components/ui";
 import ClusterView from "./ClusterView";
 import PathTab from "./ExplorePath";
-import PredictedTab from "./ExplorePredicted";
+import MapTab from "./ExploreMap";
 
-const TABS = [["clusters", "Cluster view"], ["mechanisms", "Scout by mechanism"], ["path", "Find a path"], ["predicted", "Predicted links"]] as const;
+const TABS = [["clusters", "Cluster view"], ["mechanisms", "Scout by mechanism"], ["path", "Find a path"], ["predicted", "Disease map"]] as const;
 
 function ClusterDetail({ id }: { id: string }) {
   const c = useGet<J>(`/clusters/${enc(id)}`);
@@ -136,7 +136,7 @@ export default function Explore({ tab, id, query }: { tab: string; id?: string; 
       {t === "clusters" && (id ? <ClusterDetail id={id} /> : <ClusterView />)}
       {t === "mechanisms" && <Mechanisms selected={query.get("m")} />}
       {t === "path" && <PathTab query={query} />}
-      {t === "predicted" && <PredictedTab />}
+      {t === "predicted" && <MapTab />}
     </>
   );
 }

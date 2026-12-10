@@ -59,7 +59,7 @@ function Footer() {
           </div>
           <div>
             <p className="fine" style={{ textTransform: "uppercase", letterSpacing: ".14em", fontWeight: 700 }}>Explore</p>
-            <p><a href={href("explore", "clusters")}>Mechanism groups</a><br /><a href={href("explore", "path")}>Find a path</a><br /><a href={href("explore", "predicted")}>Predicted links</a></p>
+            <p><a href={href("explore", "clusters")}>Mechanism groups</a><br /><a href={href("explore", "path")}>Find a path</a><br /><a href={href("explore", "predicted")}>Disease map</a></p>
           </div>
           <div>
             <p className="fine" style={{ textTransform: "uppercase", letterSpacing: ".14em", fontWeight: 700 }}>Data</p>

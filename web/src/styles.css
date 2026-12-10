@@ -527,3 +527,6 @@ a.q:hover { background: var(--paper-2); }
   .persona > span { display: none; }
   .persona select { display: block; box-sizing: border-box; width: 88px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 22px; }
 }
+
+.split.map { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+@media (max-width: 960px) { .split.map { grid-template-columns: 1fr; } }
