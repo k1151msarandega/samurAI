@@ -5,7 +5,4 @@ httpx
 pytest
 openai
 anthropic
-solara
-plotly
-pandas
-anywidget
+pyyaml

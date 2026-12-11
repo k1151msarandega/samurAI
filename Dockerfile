@@ -10,8 +10,7 @@ RUN npm run build
 FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
-# The Solara UI (ui/app.py) is no longer part of the image, so its heavy deps are skipped here. Local `pip install -r requirements.txt` is unchanged.
-RUN grep -vE '^(solara|plotly|pandas|anywidget)' requirements.txt > requirements-api.txt && pip install --no-cache-dir -r requirements-api.txt
+RUN pip install --no-cache-dir -r requirements.txt
 COPY atlas ./atlas
 COPY data/graph.json ./data/graph.json
 COPY data/explanations.json* ./data/

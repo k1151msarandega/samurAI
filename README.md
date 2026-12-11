@@ -1,142 +1,85 @@
----
-title: Rare Disease Atlas
-emoji: 🧬
-colorFrom: blue
-colorTo: green
-sdk: docker
-app_port: 7860
-pinned: false
----
+# Rare Disease Atlas
 
-# Rare Disease Atlas — engine (Hack-Nation Challenge 05)
+A knowledge-graph tool for **rare lysosomal storage diseases** (107 diseases, HPO and MONDO based). It helps under-resourced patient organisations and families see what existing research, mechanisms and patient groups can be **reused** ("bridges") between diseases.
 
-An evidence-backed knowledge graph for **lysosomal storage diseases** (107 diseases, 8 mechanism/phenotype clusters),
-built from real HPO data, with a JSON API a UI can sit on. Every edge carries a source, a type
-(`observed` / `curated` / `electronic` / `inferred` / `text_matched` / `extracted`) and a confidence, and the API says
-plainly when no supported route exists.
+Principles:
+- **Every connection carries an evidence type**: `observed`, `curated`, `electronic`, `inferred`, `text_matched`, `extracted`, `predicted`. Solid colours are evidence, hatched ones are hypotheses.
+- **Gaps are reported, never filled in.** A missing disease or source means "not loaded", not "nothing exists".
+- **The assistant never diagnoses.** It must call atlas tools before answering, and a grounding guard flags trial ids, links and gene symbols that no tool returned.
+- **Weak results are published.** The graph neural network does not beat a simple symptom-similarity baseline (AUC 0.70 vs 0.81 over 5 splits), so its output is shown only as a hypothesis.
 
-## Architecture
-```
-HPO phenotype.hpoa + genes_to_phenotype.txt + MONDO ─┐
-curated gene→mechanism map (atlas/config.py) ├─ scripts/build_graph.py ─▶ data/graph.json ─▶ atlas/store.py ─▶ atlas/api.py (FastAPI)
-curated patient-group seed (data/curated)    │        ▲ clustering: Louvain on                         ▲
-data/remote/*.json (optional, see below) ────┘        │ IC-weighted phenotype similarity +            └ atlas/llm.py (OpenAI: extract / explain; Claude: peer review)
-                                                       └ shared pathway + shared gene
-```
-
-## Reproduce
-```bash
-pip install -r requirements.txt
-python scripts/fetch_raw.py          # HPO + MONDO (GitHub), Reactome (reactome.org), ClinVar VCF (~180 MB, ncbi.nlm.nih.gov); needs open internet
-python scripts/build_graph.py        # -> data/graph.json (seconds)
-uvicorn atlas.api:app --port 8000    # docs at http://localhost:8000/docs
-pytest -q
-```
-
-## Adding the live sources (run on your machine, not in a sandbox)
-```bash
-python scripts/ingest_remote.py --limit 3     # test first: ClinicalTrials.gov + PubMed + NIH RePORTER
-python scripts/ingest_remote.py               # full run (few minutes)
-python scripts/build_graph.py                 # merges trials/papers/grants, adds investigator/sponsor overlaps
-export OPENAI_API_KEY=... ATLAS_OPENAI_MODEL=<a model you can use>
-python -m atlas.llm extract --max 60          # OpenAI claim extraction + reconciliation -> claims.json
-python scripts/build_graph.py                 # claims appear as `claim` edges (evidence_type "extracted")
-```
-`/disease/{id}/action?explain=true` adds an OpenAI plain-language explanation constrained to the returned facts.
-`atlas.llm.peer_review()` optionally has Claude (set `ATLAS_REVIEW_MODEL`) flag unsupported statements.
-
-## What is real vs curated (be upfront with judges)
-| Layer | Status |
+## What it does
+| Area | Where |
 |---|---|
-| MONDO ids merge duplicate OMIM/Orphanet entries (49 merged); synonyms come from MONDO | **Real**, MONDO release in `meta.sources_loaded` |
-| Disease–phenotype annotations, evidence codes, PMIDs, gene–disease links | **Real**, from the HPO release in `meta.hpo_release` |
-| Phenotype similarity, clusters, bridges | **Computed** (inferred, labelled as such) |
-| Gene → pathway links (`gene_in_pathway`) | **Real** from Reactome once `fetch_raw.py` has downloaded `NCBI2Reactome_All_Levels.txt` (TAS = author-curated, IEA = computationally inferred). Not run in the build sandbox (reactome.org blocked): code tested on a synthetic file only |
-| Gene → mechanism class | **Team-curated**, expert review pending. With Reactome loaded, `meta.mechanism_validation` and `reactome_support` on each `gene_in_mechanism` edge show which assignments Reactome backs up |
-| Pathogenic variants per gene and disease (`gene_variants_in_disease`), same-gene-different-variants flag | **Real** from the ClinVar VCF once downloaded (P/LP submissions only; consequence parsed from ClinVar's MC field). Code tested on a synthetic VCF only |
-| Patient groups | **Team-curated seed, unverified** — confirm vs NORD/Orphanet |
-| Trials, papers, grants, investigators | Real **once you run `ingest_remote.py`**; matched by disease-name query, not manually confirmed |
+| Search by disease, gene or plain-language symptom (typo-tolerant, "did you mean") | `#/search`, header search |
+| Disease page: connections with evidence, leads, live trials and papers, genes, features, gaps | `#/disease/<id>` |
+| **Reuse map**: what a disease could borrow from related ones, coloured by link evidence | `#/adapt/<id>` |
+| **Research watch**: new papers and trial updates for the diseases you follow (list kept in your browser) | `#/watch` |
+| Explore: mechanism groups, scout by mechanism, evidence-typed paths, predicted links, disease map | `#/explore/...` |
+| Ask: AI assistant with tools, a symptom mode, "Simpler / More detail / other language", read-aloud and dictation | `#/ask` |
+| Honest numbers on the home page (evidence counts, GNN vs baseline, tested AI graph growth) | `#/` |
 
-## Known limitations
-- ClinVar and Reactome are loaded only after you run `fetch_raw.py` on a machine that can reach those hosts; until then `meta.sources_not_loaded` says so and same-gene diseases can't be separated by variant.
-- ClinVar consequence class (null / missense / in-frame / other) is a proxy for mechanism: 'null' suggests loss of function, missense effect and any gain of function need functional evidence.
-- Similarity uses direct HPO terms only (no ontology propagation).
-- Some gene-defined neighbours aren't classic LSDs (e.g. GBA1 → Parkinson disease); kept deliberately — it's the "names hide mechanisms" story.
-- Investigator matching is by name string.
+"Viewing as" (header) tunes tone, order and emphasis for a patient-group leader, a newly diagnosed family, a therapeutics scout or a researcher. It never changes facts or safety notices.
 
-## Endpoints (UI contract)
-`/search?q=` · `/node/{id}` · `/disease/{id}` · `/disease/{id}/connections` · `/disease/{id}/action[?explain=true]` ·
-`/graph?center=&depth=&limit=` · `/path?src=&dst=` · `/clusters` · `/clusters/{id}` · `/mechanisms` ·
-`/mechanism/{id}/scout` · `/overlaps` · `/health`
-
-
-## Full live pipeline (run on your machine)
-
+## Run it
 ```bash
 pip install -r requirements.txt
-pip install -r requirements-gnn.txt                 # torch + DGL (https://www.dgl.ai/pages/start.html)
-export OPENAI_API_KEY=...  GEMINI_API_KEY=...       # peer-review panel: OpenAI + Gemini (+ ANTHROPIC_API_KEY optional)
-export BRIGHTDATA_API_KEY=...  BRIGHTDATA_ZONE=...  # patient-group directories
-python scripts/run_pipeline.py --quick              # smoke run, then without --quick
-uvicorn atlas.api:app --port 8000
+uvicorn atlas.api:app --port 8000                 # API (/api/*) and, if built, the web app (/)
+cd web && npm ci && npm run build                 # builds web/dist, served by the same process
+cd web && npm run dev                             # dev server on :5173, proxies /api to :8000
+docker build -t atlas . && docker run -p 8080:7860 atlas
 ```
 
-| Layer | Source | Script |
+## Configuration (environment variables only; never commit keys)
+| Variable | Purpose |
+|---|---|
+| `WATSONX_API_KEY`, `WATSONX_PROJECT_ID`, `WATSONX_URL`, `ATLAS_MODEL_GRANITE` | IBM watsonx.ai (Granite) assistant provider |
+| `OPENAI_API_KEY`, `GEMINI_API_KEY` | other assistant providers; the chain is watsonx, then OpenAI, then Gemini, then an offline template router |
+| `ATLAS_MODEL_CHAT_GEMINI`, `ATLAS_MODEL_REVIEW_GEMINI` | optional model overrides |
+| `ATLAS_DAILY_AI_LIMIT` | model-backed answers per day across all visitors (default 300) |
+| `ATLAS_RATE_CHAT`, `ATLAS_RATE_LIVE`, `ATLAS_RATE_DIAGNOSE` | per-visitor limits (defaults: 24 chats / 10 min, 60 live lookups / 10 min, 5 diagnoses / hour) |
+| `NCBI_API_KEY`, `BIOGRID_API_KEY`, `BRIGHTDATA_API_KEY` / `_ZONE` | optional data sources |
+
+With no key at all the assistant still answers, from atlas data with templates, and says so.
+
+## Check it
+```bash
+python -m pytest -q                         # unit and API tests
+python scripts/run_chat_eval.py --offline   # chat eval with the template router
+python scripts/run_chat_eval.py             # chat eval against the real AI (needs keys): the number that matters
+cd web && npx playwright test               # browser tests: routes, accessibility (axe), Ask with a stubbed API
+python scripts/check_models.py              # which model names your keys can use
+```
+Deployed: `/api/chat/status` and `/api/chat/diagnose` show which provider answers and why one fails.
+
+## Data
+```bash
+python scripts/run_pipeline.py              # fetch, build, ingest, GNN, rebuild (needs open internet and optional keys)
+python scripts/check_graph.py               # refuses a smaller or emptier graph; run before committing data/graph.json
+python scripts/ai_growth.py eval            # leakage-safe test of text-embedding links against the baseline
+```
+A weekly GitHub Action (`.github/workflows/refresh-data.yml`) runs the pipeline, gates it with `check_graph.py`, uploads the log and per-step report, and commits only if the graph passes.
+
+| Layer | Source | Status |
 |---|---|---|
-| Phenotypes, genes, diseases | HPO, MONDO | `fetch_raw.py`, `build_graph.py` |
-| Pathways | Reactome | `build_graph.py` |
-| Variants | ClinVar | `build_graph.py` |
-| Trials with site locations, papers, grants | ClinicalTrials.gov, PubMed, NIH RePORTER | `ingest_remote.py` |
-| Regional prevalence | Orphadata | `ingest_extra.py prevalence` |
-| Patient groups | NORD, Global Genes, Orphanet via BrightData | `ingest_extra.py groups` |
-| Claims from abstracts | OpenAI extraction, reviewed by OpenAI + Gemini (+ Claude) | `python -m atlas.llm extract` |
-| Predicted links | DGL GraphSAGE, held-out AUC reported next to a phenotype baseline | `train_gnn.py` |
-| Explanations | written by OpenAI, reviewed by the panel | `precompute_explanations.py` |
+| Diseases, phenotypes, gene links | HPO, MONDO | real |
+| Gene to mechanism | team-curated | **unverified**, expert review pending |
+| Patient groups | team-curated seed | **unverified**; `scripts/check_links.py` tests that the links resolve, not that the group is right |
+| Trials, papers | ClinicalTrials.gov, PubMed | queried **live** per page; saved copies only after the data refresh |
+| Pathways, ClinVar, prevalence, gene details | Reactome, ClinVar, Orphadata, UniProt, Open Targets | loaded only after the refresh has run |
+| Claims from abstracts | LLM extraction, multi-model review | each claim must quote its source sentence word for word (`atlas/llm.py`, `verify_quote`); shown as a hypothesis |
+| Link prediction | GraphSAGE (PyTorch Geometric) | loses to the baseline; hypothesis only |
 
-New endpoints: `/disease/{id}/sites?country=`, `/disease/{id}/prevalence`, `/disease/{id}/predictions`, `POST /peer-review`.
-Deploy: `docker build -t atlas . && docker run -p 8080:8080 atlas` (Cloud Run / Render work as-is). UI wiring: `docs/AI_STUDIO_V2_PROMPT.md`.
+NORD content is not copied (NORD requires written permission); link out only.
 
+## Limitations
+- Only 107 lysosomal diseases. A missing disease means "not loaded".
+- The assistant can still make errors the grounding guard cannot catch (invented drugs, ages, statistics). The chat eval measures this.
+- Similarity uses direct HPO terms without ontology propagation.
+- Live lookups depend on ClinicalTrials.gov and PubMed being reachable; if not, the page says so rather than showing "none".
+- Photo or document upload is not offered (privacy and clinical-safety reasons).
+- Dictation uses the browser's speech service; in Chrome the audio may be sent to Google. Read-aloud runs on the device.
+- This is health information, not diagnosis or medical advice.
 
-## Solara UI (independent front end)
-```bash
-pip install -r requirements.txt
-solara run ui/app.py            # http://localhost:8765, reads data/graph.json in-process, no Node/Express/AI Studio
-docker build -t atlas . && docker run -p 8080:8080 atlas
-```
-Pages: Home (name/gene/ID or symptom search), Disease, Clusters, Scout (+ live Open Targets), Path, Peer review (OpenAI/Gemini/Claude votes side by side), Sources.
-Solara is a framework, not a host: deploy the Docker image to Render, Fly.io, Cloud Run or a Hugging Face Space. Vercel does not suit it (Solara needs a long-lived websocket server).
-New engine routes: `/search/symptoms` · `/disease/{id}/site-stats` · `/target/{symbol}` (live Open Targets) · `/sources`.
-`scripts/ingest_brightdata.py` fetches directory pages (snapshot / Buffalo pipeline) with a literal-presence evidence guard; `atlas/sources.py` records the status of all 45 sources.
-
-
-## Status (honest)
-- **Real data in the graph now:** HPO + MONDO (107 lysosomal diseases, 49 genes, 906 phenotypes), a curated gene->mechanism map, an unverified patient-group seed.
-- **Not loaded yet (needs a machine with internet; the build sandbox could not reach these hosts):** ClinicalTrials.gov, PubMed, NIH RePORTER, Reactome, ClinVar, Orphadata prevalence. Run `python scripts/run_pipeline.py`.
-- **GNN:** GraphSAGE link predictor in PyTorch Geometric (`scripts/train_gnn.py`), trained on the real graph; held-out gene->disease links are removed from message passing.
-  Measured over 5 random splits: **GNN AUC 0.70 +/- 0.17 vs phenotype-similarity baseline 0.81 +/- 0.08**. On this small graph (111 gene->disease links, ~11 test links per split) the simple baseline is the better predictor, so GNN output is shown only as a labelled hypothesis (`predicted`). More data (Reactome, ClinVar, PrimeKG) is the way to change that; do not claim otherwise until `scripts/gnn_report.py` says so.
-  Predicted-edge scores are percentile ranks among disease pairs, not probabilities.
-- `python scripts/apply_gnn.py` merges new predictions into an existing graph.json without rebuilding.
-
-
-## Web UI (React + Vite, served by the same FastAPI process)
-```bash
-# develop: two terminals
-uvicorn atlas.api:app --port 8000          # engine
-cd web && npm install && npm run dev       # http://localhost:5173, proxies /api to :8000
-
-# production: one process, one port
-cd web && npm run build                    # -> web/dist
-uvicorn atlas.api:app --port 8000          # serves the API (/api/* and the original routes) and the built app (/)
-docker build -t atlas . && docker run -p 8080:7860 atlas   # multi-stage: Node builds web/, Python serves everything on $PORT
-```
-Pages (hash routes, so no server config is needed): `#/` home · `#/disease/<id>` · `#/explore/{clusters,mechanisms,path,predicted}` · `#/ask` · `#/evidence` · `#/search?q=` · `#/gene/<symbol>`.
-Routes added for it: `/api/meta` · `/api/diseases` · `/api/disease/{id}/page` · `/api/disease/{id}/live` · `/api/clusters/{id}/matrix` · `/api/network` · `/api/gnn` · `/api/pair` · `POST /api/chat` · `/api/chat/status`.
-### Design
-Follows the challenge brief: low ink, high signal; one global search; progressive reveal; every edge explained (source, relationship type, confidence).
-- **Cluster view** (`#/explore/clusters`): mechanism clusters left, network centre (node size = centrality, dashed lines = bridges between clusters), selected-disease panel right.
-- **Three questions** on the home page: who shares our characteristics, what useful work exists, what to do together next.
-- **Viewing as** (header): patient-group leader, newly diagnosed patient/family, biotech scout, researcher. It reorders and re-emphasises the sections of a disease page; it never hides evidence.
-- Colour carries meaning only: evidence type (always paired with a dash pattern) and mechanism group. Figures have captions with sources and a data-table toggle.
-- Where nothing is supported, the page says so. Fields the data does not hold (key investigators, funders, trial sites) show as "not loaded".
-
-The Solara UI in `ui/` still works locally (`solara run ui/app.py`) but is no longer in the Docker image.
+## Hackathon notes
+Event-specific text lives in `docs/hackathons/`.
