@@ -1,0 +1,60 @@
+# Weekly data refresh. GitHub's runners have normal internet (the build sandbox did not), so this is where the ingest scripts run.
+# When graph.json changes it is committed, and Render redeploys automatically.
+# UNTESTED end to end: first run it by hand (Actions tab > "Refresh atlas data" > Run workflow) and read the log.
+name: Refresh atlas data
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays 06:17 UTC
+permissions:
+  contents: write
+concurrency:
+  group: refresh-data
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - name: Install graph neural network libraries (CPU)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install torch_geometric numpy
+      - name: Run pipeline
+        env:
+          WATSONX_API_KEY: ${{ secrets.WATSONX_API_KEY }}
+          WATSONX_PROJECT_ID: ${{ secrets.WATSONX_PROJECT_ID }}
+          WATSONX_URL: ${{ secrets.WATSONX_URL }}
+          ATLAS_MODEL_GRANITE: ${{ secrets.ATLAS_MODEL_GRANITE }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BIOGRID_API_KEY: ${{ secrets.BIOGRID_API_KEY }}
+          NCBI_API_KEY: ${{ secrets.NCBI_API_KEY }}
+        run: python -u scripts/run_pipeline.py 2>&1 | tee refresh.log; exit ${PIPESTATUS[0]}
+      - name: Sanity gate (refuses a smaller or emptier graph)
+        run: python scripts/check_graph.py
+      - name: Check patient-group links (informational)
+        continue-on-error: true
+        run: python scripts/check_links.py
+      - name: Run tests on the new graph
+        run: python -m pytest -q
+      - name: Keep the log and step report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: refresh-report
+          path: |
+            refresh.log
+            data/refresh_report.json
+            data/link_check.json
+          if-no-files-found: ignore
+      - name: Commit if changed
+        run: |
+          git config user.name "atlas-refresh-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/graph.json data/explanations.json data/remote data/refresh_report.json 2>/dev/null || true
+          git diff --cached --quiet && echo "No change." || (git commit -m "Weekly data refresh" && git pull --rebase && git push)
