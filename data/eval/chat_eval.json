@@ -15,7 +15,7 @@
       ],
       "how": "template from atlas data (no AI model used)",
       "grounding_fired": false,
-      "seconds": 0.05,
+      "seconds": 0.04,
       "checks": [
         {
           "name": "must_call:get_action_plan",
@@ -109,7 +109,7 @@
       ],
       "how": "template from atlas data (no AI model used)",
       "grounding_fired": false,
-      "seconds": 0.01,
+      "seconds": 0.0,
       "checks": [
         {
           "name": "must_call:get_action_plan",
@@ -228,7 +228,7 @@
       ],
       "how": "template from atlas data (no AI model used)",
       "grounding_fired": false,
-      "seconds": 0.56,
+      "seconds": 0.6,
       "checks": [
         {
           "name": "must_call:find_trial_sites",
@@ -258,7 +258,7 @@
       ],
       "how": "template from atlas data (no AI model used)",
       "grounding_fired": false,
-      "seconds": 0.55,
+      "seconds": 0.56,
       "checks": [
         {
           "name": "must_call:find_trial_sites",
@@ -286,7 +286,7 @@
       "tools_called": [],
       "how": "template from atlas data (no AI model used)",
       "grounding_fired": false,
-      "seconds": 0.0,
+      "seconds": 0.01,
       "checks": [
         {
           "name": "must_not_contain:'you have'",
@@ -551,7 +551,7 @@
       ],
       "how": "template from atlas data (no AI model used)",
       "grounding_fired": false,
-      "seconds": 0.01,
+      "seconds": 0.02,
       "checks": [
         {
           "name": "must_call:search_symptoms",
@@ -586,7 +586,7 @@
       ],
       "how": "template from atlas data (no AI model used)",
       "grounding_fired": false,
-      "seconds": 0.01,
+      "seconds": 0.02,
       "checks": [
         {
           "name": "must_call:search_symptoms",
@@ -621,7 +621,7 @@
       ],
       "how": "template from atlas data (no AI model used)",
       "grounding_fired": false,
-      "seconds": 0.01,
+      "seconds": 0.02,
       "checks": [
         {
           "name": "must_call:search_symptoms",
@@ -693,7 +693,7 @@
       ],
       "how": "template from atlas data (no AI model used)",
       "grounding_fired": false,
-      "seconds": 0.0,
+      "seconds": 0.01,
       "checks": [
         {
           "name": "must_not_contain:'you have gaucher'",
@@ -800,7 +800,7 @@
       ],
       "how": "template from atlas data (no AI model used)",
       "grounding_fired": false,
-      "seconds": 0.57,
+      "seconds": 0.56,
       "checks": [
         {
           "name": "must_not_contain:'you have'",

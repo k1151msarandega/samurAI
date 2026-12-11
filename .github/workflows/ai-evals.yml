@@ -1,0 +1,68 @@
+name: AI evaluations (manual)
+# One click, uses repository secrets, costs a small number of model calls. Results are uploaded as an artifact and printed in the run summary.
+on:
+  workflow_dispatch:
+    inputs:
+      chat_eval:
+        description: "Run the 25-question chat eval against the real AI (needs the WATSONX / OPENAI / GEMINI secrets)"
+        type: boolean
+        default: true
+      embedder:
+        description: "AI-growth eval: which embedding model to test (none skips it)"
+        type: choice
+        options: [none, offline, openai, gemini, watsonx]
+        default: none
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      WATSONX_API_KEY: ${{ secrets.WATSONX_API_KEY }}
+      WATSONX_PROJECT_ID: ${{ secrets.WATSONX_PROJECT_ID }}
+      WATSONX_URL: ${{ secrets.WATSONX_URL }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      NCBI_API_KEY: ${{ secrets.NCBI_API_KEY }}
+      ATLAS_DAILY_AI_LIMIT: "3000"
+      ATLAS_RATE_DISABLE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Which providers answer? (no secrets are printed)
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          from atlas import chat
+          print("providers with credentials:", chat.providers())
+          import json; print(json.dumps(chat.diagnose(__import__("atlas.api", fromlist=["A"]).A), indent=1)[:3000])
+          PY
+      - name: Chat eval (real AI)
+        if: ${{ inputs.chat_eval }}
+        continue-on-error: true
+        run: python scripts/run_chat_eval.py | tee chat_eval.txt
+      - name: AI-growth eval
+        if: ${{ inputs.embedder != 'none' }}
+        continue-on-error: true
+        run: python scripts/ai_growth.py eval --embedder ${{ inputs.embedder }} | tee ai_growth.txt
+      - name: Summary
+        if: always()
+        run: |
+          { echo '## Chat eval'; tail -40 chat_eval.txt 2>/dev/null || echo 'not run'; echo '## AI growth'; cat ai_growth.txt 2>/dev/null || echo 'not run'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai-eval-results
+          path: |
+            data/eval/chat_eval.json
+            data/eval/ai_growth.json
+            chat_eval.txt
+            ai_growth.txt
+          if-no-files-found: ignore

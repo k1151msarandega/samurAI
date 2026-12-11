@@ -45,3 +45,31 @@ test("Ask survives a failed rewrite without losing the answer", async ({ page })
   await expect(page.getByText(/couldn't rewrite that just now/)).toBeVisible();
   await expect(page.getByText("Original answer.")).toBeVisible();
 });
+
+test("Voice controls are hidden, not broken, when the browser has no speech support", async ({ page }) => {
+  await page.addInitScript(() => { delete (window as any).speechSynthesis; delete (window as any).SpeechRecognition; delete (window as any).webkitSpeechRecognition; });
+  await page.route("**/api/chat/status", (r) => r.fulfill({ json: { providers: [], hint: "" } }));
+  await page.route("**/api/chat", (r) => r.fulfill({ json: { answer: "Hello.", how: "stub", tools: [], cards: [] } }));
+  const errors: string[] = []; page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/#/ask");
+  await page.getByRole("button", { name: /Which diseases bridge/ }).click();
+  await expect(page.getByText("Hello.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Read aloud" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Dictate" })).toHaveCount(0);
+  await expect(page.getByLabel("Reading speed")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("Reading level and language are sent with the question and remembered", async ({ page }) => {
+  const bodies: any[] = [];
+  await page.route("**/api/chat/status", (r) => r.fulfill({ json: { providers: ["watsonx"], hint: "" } }));
+  await page.route("**/api/chat", (r) => { bodies.push(r.request().postDataJSON()); return r.fulfill({ json: { answer: "Hola.", how: "stub", tools: [], cards: [] } }); });
+  await page.goto("/#/ask");
+  await page.getByLabel("Reading level").selectOption("clinical");
+  await page.getByLabel("Answer in").selectOption("es");
+  await page.getByRole("button", { name: /Which diseases bridge/ }).click();
+  await expect(page.getByText("Hola.")).toBeVisible();
+  expect(bodies[0].reading_level).toBe("clinical"); expect(bodies[0].language).toBe("es");
+  await page.reload();
+  await expect(page.getByLabel("Reading level")).toHaveValue("clinical");
+});

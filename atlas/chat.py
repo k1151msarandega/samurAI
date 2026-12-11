@@ -14,14 +14,18 @@ SYSTEM = ("You are the Rare Disease Atlas assistant for families, patient leader
           "9) Names: if search_atlas finds nothing, think about what the person most likely meant (typos, how a word sounds when spoken, old or alternative names) and try up to 3 guesses; use did_you_mean when given, and say once 'I'm assuming you mean X'. Do not give up after one empty search. "
           "10) Never add ages of onset, prognosis, severity, treatments or any detail about a disease that is not in the tool results, and never repeat a feature in a list. "
           "11) Broad questions (e.g. any trials near a city): use search_live_trials with the country and no condition, state its limits, then offer to narrow by disease. "
-          "12) When more detail from the person would let you do better (age, country, which disease), end with ONE short question.")
+          "12) When more detail from the person would let you do better (age, country, which disease), end with ONE short question. "
+          "13) Call a tool for EVERY question, even if you answered a similar one earlier in this conversation; never copy an earlier answer. "
+          "14) Name a patient organisation, foundation, society or support group ONLY if a tool result contains that exact name; never write 'e.g.' followed by an organisation. "
+          "15) Do not use markdown tables; use short bullet lines. 16) A similarity score from list_bridges or get_connections is symptom similarity from the atlas data; only call something a neural-network score if the tool says it is a prediction. "
+          "17) Do not invent examples of what a link might mean; say only what the tool result says.")
 
 SYMPTOM_SYSTEM = ("You help a family or clinician describe symptoms so the Rare Disease Atlas can find conditions whose research annotations mention them. NEVER a diagnosis; never say 'you have' or 'you may have'. "
                   "HOW: 1) Translate everyday wording into several clinical phrasings yourself (e.g. 'big belly' -> 'abdominal distension', 'enlarged spleen', 'splenomegaly') and call search_symptoms with those. "
                   "2) If the description is vague or the top results are many or close, call distinguishing_features on the top 3-4 disease ids and ask ONE plain-language follow-up question about a feature that splits them (age it started, which body part, what the eyes/bones/belly/movement look like). "
                   "3) After each answer, search again with everything said so far and show the updated shortlist with the features that matched. 4) Only state what tool results say; if nothing matches, say so and ask for other wording. "
                   "5) Plain language (12-year-old reading level), short. Every few turns suggest talking to a clinician or a patient group. "
-                  "6) Never add ages of onset, prognosis or any detail that is not in the tool results, and never repeat a feature in a list. 7) If a name or word is not found, think about what was likely meant (typos, how it sounds spoken) and try up to 3 guesses before giving up.")
+                  "6) Never add ages of onset, prognosis or any detail that is not in the tool results, and never repeat a feature in a list; no markdown tables; name organisations only if a tool result contains them. 7) If a name or word is not found, think about what was likely meant (typos, how it sounds spoken) and try up to 3 guesses before giving up.")
 
 TOOL_DEFS = [
     ("search_atlas", "Find diseases, genes, mechanisms or patient groups by name, synonym or ID.", {"q": "string"}),
@@ -167,6 +171,9 @@ def grounding_notes(answer, seen):
         if host not in blob and host not in ("CLINICALTRIALS.GOV", "PUBMED.NCBI.NLM.NIH.GOV", "NORD.RAREDISEASES.ORG", "ORPHA.NET"): bad.append(u)
     for g in sorted(set(re.findall(r"\b[A-Z]{2,6}[0-9]{1,3}[A-Z]?[0-9]?\b", answer))):
         if g not in blob and not re.fullmatch(r"(HP|MONDO|ORPHA|OMIM|NCT|CL|MECH)\d*", g): bad.append(g)
+    for o in sorted(set(re.findall(r"\b(?:[A-Z][\w'’&.-]*\s+){1,5}(?:Foundation|Society|Association|Alliance|Federation|Network|Support Group|Group)\b", answer))):
+        name = re.sub(r"^(The|A|An|Our|Your|Local|Regional|Patient|Patients)\s+", "", o.strip()).upper()
+        if len(name.split()) >= 2 and name not in blob: bad.append(o.strip())
     if not bad: return ""
     return ("\n\n⚠️ **Not found in this atlas's data for this answer, so verify before relying on it:** " + ", ".join(bad[:8]) +
             ". The AI added these from its own background knowledge.")
@@ -214,6 +221,18 @@ FINAL_PROMPT = "Stop calling tools. Using ONLY the tool results above, answer th
 def _trim(x, n=7000): return json.dumps(x, default=str)[:n]
 
 
+NUDGE = "You answered without calling a tool. Call the right atlas tool now, then answer using only what it returns."
+
+
+def _max_tokens():
+    return getattr(_tl, "max_tokens", 900)
+
+
+def _wants_tool(log, msgs):
+    """True once per turn when tool use is required (chat and symptom modes) and the model answered straight from memory or from earlier turns."""
+    return bool(getattr(_tl, "require_tool", False)) and not log and not any(m.get("content") == NUDGE for m in msgs if isinstance(m, dict))
+
+
 def _openai(A, history, log, system=None):
     from openai import OpenAI
     c, model = OpenAI(api_key=_key("OPENAI_API_KEY")), os.getenv("ATLAS_MODEL_CHAT_OPENAI", "gpt-4o-mini")
@@ -221,7 +240,10 @@ def _openai(A, history, log, system=None):
     msgs = [{"role": "system", "content": system or SYSTEM}] + history
     for _ in range(8):
         r = c.chat.completions.create(model=model, messages=msgs, tools=tools).choices[0].message
-        if not r.tool_calls: return r.content or "", model
+        if not r.tool_calls:
+            if _wants_tool(log, msgs):
+                msgs += [{"role": "assistant", "content": r.content or ""}, {"role": "user", "content": NUDGE}]; continue
+            return r.content or "", model
         msgs.append(r)
         for t in r.tool_calls:
             args = json.loads(t.function.arguments or "{}"); out = run_tool(A, t.function.name, args); log.append((t.function.name, args))
@@ -235,8 +257,10 @@ def _watsonx(A, history, log, system=None):
     tools = [{"type": "function", "function": {"name": n, "description": d, "parameters": {"type": "object", "properties": {k: {"type": "string"} for k in p}, "required": list(p)}}} for n, d, p in TOOL_DEFS]
     msgs = [{"role": "system", "content": system or SYSTEM}] + history
     for _ in range(8):
-        m = watsonx.chat(msgs, tools=tools, max_tokens=900)
+        m = watsonx.chat(msgs, tools=tools, max_tokens=_max_tokens())
         if not m["tool_calls"]:
+            if _wants_tool(log, msgs):
+                msgs += [{"role": "assistant", "content": m["content"] or ""}, {"role": "user", "content": NUDGE}]; continue
             return m["content"], watsonx.model()
         msgs.append({"role": "assistant", "tool_calls": m["tool_calls"]})
         for t in m["tool_calls"]:
@@ -244,7 +268,7 @@ def _watsonx(A, history, log, system=None):
             out = run_tool(A, t["function"]["name"], args); log.append((t["function"]["name"], args))
             msgs.append({"role": "tool", "tool_call_id": t["id"], "content": _trim(out)})
     msgs.append({"role": "user", "content": FINAL_PROMPT})
-    return watsonx.chat(msgs, tools=None, max_tokens=900)["content"] or "", watsonx.model()
+    return watsonx.chat(msgs, tools=None, max_tokens=_max_tokens())["content"] or "", watsonx.model()
 
 
 _gem_found = []
@@ -405,9 +429,10 @@ DEFER = ("**I can't diagnose, and I can't advise on starting, stopping or dosing
          "Please talk to your doctor or a genetics clinician about this. What follows is general information from the atlas.\n\n")
 
 
-def _try_providers(A, history, system):
+def _try_providers(A, history, system, require_tool=False, max_tokens=900):
     """Try each configured provider in turn. Returns (text, log, 'prov:model', notes); text is None if none worked."""
     provs, notes = providers(), []
+    _tl.require_tool, _tl.max_tokens = require_tool, max_tokens
     if provs and not _budget_ok():
         provs, notes = [], ["daily AI limit for this public demo reached"]
     for prov in provs:
@@ -444,6 +469,14 @@ def build_cards(results):
             for p_ in (pb.get("items") or []) if isinstance(pb, dict) and pb.get("ok") else []:
                 if p_.get("pmid"): add({"kind": "paper", "pmid": p_["pmid"], "title": p_.get("title"), "journal": p_.get("journal"), "date": p_.get("date"),
                                         "url": p_.get("url") or f"https://pubmed.ncbi.nlm.nih.gov/{p_['pmid']}/", "source": "PubMed, live"}, ("p", p_["pmid"]))
+        elif name == "get_disease" and isinstance(out, dict) and out.get("id"):
+            ci = out.get("cluster_info") or {}
+            add({"kind": "disease", "id": out["id"], "label": out["label"], "genes": out.get("genes") or [], "n_phenotypes": out.get("n_phenotypes"),
+                 "cluster": ci.get("label") if isinstance(ci, dict) else None, "groups": [g.get("label") for g in out.get("patient_groups") or []][:3]}, ("d", out["id"]))
+        elif name == "get_gene" and isinstance(out, dict) and (out.get("gene") or out.get("label")):
+            sym = out.get("gene") or out.get("label")
+            add({"kind": "gene", "symbol": sym, "loaded": bool(out.get("loaded", True)), "protein": out.get("protein_name"), "alphafold_url": out.get("alphafold_url") if out.get("loaded", True) else None,
+                 "note": out.get("note")}, ("g", sym))
         elif name == "get_connections" and isinstance(out, list):
             for c in out[:6]:
                 add({"kind": "connection", "disease": c["disease"], "id": c["id"], "evidence_type": c["evidence_type"], "confidence": c["confidence"], "why": c["why"]}, ("c", c["id"]))
@@ -453,7 +486,18 @@ def build_cards(results):
     return cards
 
 
-def _ask(A, history, mode="chat", role=None):
+LEVELS = {"plain": "about a 12-year-old reading level, explain every medical word", "standard": "clear general-adult wording, explain specialist terms once",
+          "clinical": "precise clinical wording for a professional reader"}
+WEAK_LANGS = {"sw", "hi"}  # not on Granite's published language list as far as we know; say so
+
+
+def _lang_note(code):
+    note = f"\n\n_Machine translation into {LANGS[code]}. Ask a fluent speaker or your care team to check the medical wording._"
+    if code in WEAK_LANGS: note += f" _{LANGS[code]} is not one of the languages this model is documented to support, so errors are likely._"
+    return note
+
+
+def _ask(A, history, mode="chat", role=None, level=None, language=None):
     """Returns (answer, tool_log, how, cards)."""
     urgent = URGENT if RED_FLAGS.search(history[-1]["content"]) else ""
     if not urgent and DEFER_ASK.search(history[-1]["content"]):
@@ -461,12 +505,21 @@ def _ask(A, history, mode="chat", role=None):
     system = SYMPTOM_SYSTEM if mode == "symptoms" else SYSTEM
     if role in PERSONA_STYLE:  # style only: the rules above (grounding, evidence labels, caveats, safety) always win
         system += "\n\nAUDIENCE STYLE (affects tone, emphasis and order only; never facts, evidence labels, caveats or safety notices; if the person asks for a different style, follow them): " + PERSONA_STYLE[role]
-    text, log, prov, notes = _try_providers(A, history, system)
+    hints = []
+    if role in PERSONA_STYLE: hints.append("Audience: " + PERSONA_STYLE[role])
+    if level in LEVELS: hints.append(f"Reading level: {LEVELS[level]}.")
+    if language in LANGS: hints.append(f"Write the whole answer in {LANGS[language]}; keep disease names, gene symbols, trial ids, evidence-type labels and URLs unchanged.")
+    sent = history
+    if hints:  # the reminder rides on the last user turn so a small model cannot ignore it or reuse its earlier answer; the visible conversation is unchanged
+        sent = history[:-1] + [{**history[-1], "content": history[-1]["content"] + "\n\n[" + " ".join(hints) + " Call tools again for this question; do not copy an earlier answer.]"}]
+    text, log, prov, notes = _try_providers(A, sent, system, require_tool=True)
     if text is not None:
         cards = build_cards(getattr(_tl, "results", []))
         text += grounding_notes(text, _tl.seen)
+        if language in LANGS: text += _lang_note(language)
         prefix = f"_({'; '.join(notes)}, so this answer came from {prov.split(':')[0]}.)_\n\n" if notes else ""
-        return urgent + prefix + text, log, f"{prov} (tools called: {len(log)}" + (f"; style: {role}" if role in PERSONA_STYLE else "") + ")", cards
+        extra = "".join([f"; style: {role}" if role in PERSONA_STYLE else "", f"; level: {level}" if level in LEVELS else "", f"; language: {language}" if language in LANGS else ""])
+        return urgent + prefix + text, log, f"{prov} (tools called: {len(log)}{extra})", cards
     note = (f"AI model unavailable ({'; '.join(notes)}); answered from atlas data with a template instead.\n\n") if notes else ""
     tlog = []
     _tl.seen, _tl.results = [], []
@@ -502,13 +555,13 @@ def rewrite(A, answer, kind, language=None):
     answer, sep, tail = answer.partition(_NOTICE_SPLIT)
     tail = (_NOTICE_SPLIT + tail) if sep else ""
     instr = REWRITE[kind].format(lang=LANGS.get(language, ""))
-    text, log, prov, notes = _try_providers(A, [{"role": "user", "content": f"{instr}\n\nANSWER:\n{answer}"}], REWRITE_SYSTEM)
+    text, log, prov, notes = _try_providers(A, [{"role": "user", "content": f"{instr}\n\nANSWER:\n{answer}"}], REWRITE_SYSTEM, require_tool=False, max_tokens=3000 if kind == "translate" else 1800)
     if text is None:
         why = f" ({'; '.join(notes)})" if notes else ""
         return head + "Rewriting needs an AI model, and none could be reached right now" + why + ". The original answer above is unchanged.", "no AI model used"
     _tl.seen = list(getattr(_tl, "seen", [])) + [answer]
     text += grounding_notes(text, _tl.seen)
-    if kind == "translate": text += f"\n\n_Machine translation into {LANGS[language]}. Ask a fluent speaker or your care team to check the medical wording._"
+    if kind == "translate": text += _lang_note(language)
     return head + text + tail, f"{prov} ({kind}" + (f", {language}" if kind == "translate" else "") + f"; tools called: {len(log)})"
 
 

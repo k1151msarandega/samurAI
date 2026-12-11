@@ -58,6 +58,9 @@ python scripts/run_pipeline.py              # fetch, build, ingest, GNN, rebuild
 python scripts/check_graph.py               # refuses a smaller or emptier graph; run before committing data/graph.json
 python scripts/ai_growth.py eval            # leakage-safe test of text-embedding links against the baseline
 ```
+`python scripts/make_digest.py` writes `data/digest.json` (newest papers and trial updates per disease), served at `/api/digest`.
+**Manual evals without any local setup:** GitHub, Actions, "AI evaluations (manual)", Run workflow. It uses the repository secrets, runs the real chat eval and optionally the AI-growth eval, and uploads the results.
+
 A weekly GitHub Action (`.github/workflows/refresh-data.yml`) runs the pipeline, gates it with `check_graph.py`, uploads the log and per-step report, and commits only if the graph passes.
 
 | Layer | Source | Status |

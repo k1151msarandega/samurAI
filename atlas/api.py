@@ -290,6 +290,16 @@ def disease_claims(disease_id: str):
             "loaded": any(e["type"] == "claim" for e in A.edges.values())}
 
 
+@r.get("/digest")
+def digest():
+    """The weekly digest written by scripts/make_digest.py, or an honest 'not generated yet'."""
+    f = ROOT / "data" / "digest.json"
+    try:
+        return {"loaded": True, **json.loads(f.read_text(encoding="utf-8"))}
+    except Exception:
+        return {"loaded": False, "note": "No weekly digest has been generated yet. Use the live check on each disease page."}
+
+
 @r.get("/disease/{disease_id}/watch", dependencies=[rate("live", 60, 600)])
 def disease_watch(disease_id: str, days: int = 60, since: str | None = None):
     """Research watch: new papers and trial updates in the last `days` days; `since` (YYYY-MM-DD, kept in the visitor's browser) marks what is new to them."""
@@ -399,7 +409,7 @@ def chat_post(body: dict = Body(...)):
         return {"answer": text, "how": how, "tools": [], "cards": []}
     if not msgs or msgs[-1]["role"] != "user":
         raise HTTPException(422, "last message must be from the user")
-    ans, log, how, cards = chat._ask(A, msgs, "symptoms" if body.get("mode") == "symptoms" else "chat", body.get("role"))
+    ans, log, how, cards = chat._ask(A, msgs, "symptoms" if body.get("mode") == "symptoms" else "chat", body.get("role"), body.get("reading_level"), body.get("language"))
     return {"answer": ans, "how": how, "tools": [t[0] for t in log], "cards": cards}
 
 

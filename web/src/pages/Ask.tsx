@@ -4,7 +4,11 @@ import { J, post, useGet } from "../lib/api";
 import { IconSend } from "../components/ui";
 import { ROLES, chosenRole, useRole } from "../lib/persona";
 import Cards, { Card } from "../components/Cards";
-import { LANGS, canDictate, canSpeak, dictate, speak, stopSpeaking } from "../lib/voice";
+import { LANGS, canDictate, canSpeak, dictate, langLabel, speak, stopSpeaking } from "../lib/voice";
+
+// Per-visitor conveniences kept in this browser only; every read and write is guarded because storage can be unavailable.
+const pref = (k: string, d: string) => { try { return localStorage.getItem("atlas.ask." + k) || d; } catch { return d; } };
+const setPref = (k: string, v: string) => { try { localStorage.setItem("atlas.ask." + k, v); } catch { /* ignore */ } };
 
 type Msg = { role: "user" | "assistant"; content: string; how?: string; tools?: string[]; cards?: Card[]; variant?: string; lang?: string };
 type Mode = "chat" | "symptoms";
@@ -34,6 +38,9 @@ export default function Ask({ initial }: { initial: string }) {
   const [voiceNote, setVoiceNote] = useState("");
   const [lang, setLang] = useState("");
   const stopDictation = useRef<(() => void) | null>(null);
+  const [level, setLevel] = useState(() => pref("level", "plain"));
+  const [answerLang, setAnswerLang] = useState(() => pref("lang", "en"));
+  const [rate, setRate] = useState(() => Number(pref("rate", "1")) || 1);
   useEffect(() => () => { stopSpeaking(); stopDictation.current?.(); }, []);
 
   /** Rewrite one answer (simpler / more detail / translate) and show it as a new message under it. */
@@ -52,7 +59,7 @@ export default function Ask({ initial }: { initial: string }) {
 
   const toggleSpeak = (i: number) => {
     if (speaking === i) { stopSpeaking(); setSpeaking(null); return; }
-    setSpeaking(i); speak(list[i].content, list[i].lang, () => setSpeaking((c) => (c === i ? null : c)));
+    setSpeaking(i); speak(list[i].content, list[i].lang ?? LANGS.find((l) => l.code === answerLang)?.tts, () => setSpeaking((c) => (c === i ? null : c)), rate);
   };
 
   const toggleDictate = () => {
@@ -66,7 +73,7 @@ export default function Ask({ initial }: { initial: string }) {
     const hist = [...msgs[m], { role: "user", content: t } as Msg];
     setMsgs((x) => ({ ...x, [m]: hist })); setText(""); setBusy(true);
     try {
-      const r = await post("/chat", { mode: m, role: chosenRole(), messages: hist.map(({ role, content }) => ({ role, content })) });
+      const r = await post("/chat", { mode: m, role: chosenRole(), reading_level: level, language: answerLang === "en" ? undefined : answerLang, messages: hist.map(({ role, content }) => ({ role, content })) });
       setMsgs((x) => ({ ...x, [m]: [...hist, { role: "assistant", content: r.answer, how: r.how, tools: r.tools, cards: r.cards }] }));
     } catch (e) {
       setMsgs((x) => ({ ...x, [m]: [...hist, { role: "assistant", content: `Sorry, I couldn't get an answer just now (${(e as Error).message}). Nothing was lost; you can try again.` }] }));
@@ -128,7 +135,7 @@ export default function Ask({ initial }: { initial: string }) {
                         <span className="sr">Translate this answer</span>
                         <select disabled={busy} value="" aria-label="Translate this answer" onChange={(e) => e.target.value && rewrite(i, "translate", e.target.value)}>
                           <option value="">Another language…</option>
-                          {LANGS.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+                          {LANGS.map((l) => <option key={l.code} value={l.code}>{langLabel(l)}</option>)}
                         </select>
                       </label>
                       {canSpeak && <button type="button" className="chip" aria-pressed={speaking === i} onClick={() => toggleSpeak(i)}>{speaking === i ? "Stop reading" : "Read aloud"}</button>}
@@ -139,6 +146,23 @@ export default function Ask({ initial }: { initial: string }) {
             ))}
             {busy && <div className="msg bot" role="status" aria-label="Thinking"><span className="typing"><i /><i /><i /></span></div>}
             <div ref={end} />
+          </div>
+          <div className="asksettings" role="group" aria-label="How the assistant answers">
+            <label>Reading level
+              <select value={level} onChange={(e) => { setLevel(e.target.value); setPref("level", e.target.value); }}>
+                <option value="plain">Plain words</option><option value="standard">Standard</option><option value="clinical">Clinical</option>
+              </select>
+            </label>
+            <label>Answer in
+              <select value={answerLang} onChange={(e) => { setAnswerLang(e.target.value); setPref("lang", e.target.value); }}>
+                <option value="en">English</option>{LANGS.map((l) => <option key={l.code} value={l.code}>{langLabel(l)}</option>)}
+              </select>
+            </label>
+            {canSpeak && <label>Reading speed
+              <select value={String(rate)} onChange={(e) => { setRate(Number(e.target.value)); setPref("rate", e.target.value); }}>
+                <option value="0.8">Slow</option><option value="1">Normal</option><option value="1.25">Fast</option>
+              </select>
+            </label>}
           </div>
           <form className="composer" onSubmit={(e) => { e.preventDefault(); send(text); }}>
             {canDictate && <button type="button" className="btn ghost" aria-pressed={listening} onClick={toggleDictate} title="Uses your browser's speech service. In Chrome the audio may be sent to Google to be turned into text.">{listening ? "Stop" : "Dictate"}</button>}

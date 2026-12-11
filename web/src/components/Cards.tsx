@@ -27,6 +27,23 @@ function One({ c }: { c: Card }) {
       <a href={c.url} target="_blank" rel="noreferrer noopener">Open on PubMed <IconExt /></a>
     </li>
   );
+  if (c.kind === "disease") return (
+    <li className="card-item">
+      <div className="ci-top"><b>{c.label}</b><span className="ci-meta" style={{ margin: 0 }}>{c.n_phenotypes} recorded features</span></div>
+      {c.genes?.length > 0 && <div className="ci-meta">Gene{c.genes.length > 1 ? "s" : ""}: {c.genes.join(", ")}</div>}
+      {c.cluster && <div className="ci-meta">Group: {c.cluster}</div>}
+      {c.groups?.length > 0 && <div className="ci-meta">Patient groups (unverified seed): {c.groups.join(", ")}</div>}
+      <a href={href("disease", c.id)}>Open {c.label}</a>
+    </li>
+  );
+  if (c.kind === "gene") return (
+    <li className="card-item">
+      <div className="ci-top"><b>{c.symbol}</b></div>
+      {c.loaded ? <div className="ci-meta">{c.protein || "Protein data loaded"}</div> : <div className="ci-meta">{c.note || "Protein data not loaded for this gene."}</div>}
+      {c.alphafold_url && <a href={c.alphafold_url} target="_blank" rel="noreferrer noopener">AlphaFold structure (external) <IconExt /></a>}
+      <a href={href("gene", c.symbol)}>Open gene page</a>
+    </li>
+  );
   if (c.kind === "connection") return (
     <li className="card-item">
       <div className="ci-top"><b>{c.disease}</b><EvTag type={c.evidence_type} /></div>
@@ -44,11 +61,11 @@ function One({ c }: { c: Card }) {
   return null;
 }
 
-const TITLES: Record<string, string> = { trial: "Trials found live", paper: "Recent papers", connection: "Connections from the atlas", bridge: "Cross-group bridges" };
+const TITLES: Record<string, string> = { disease: "From the atlas", gene: "Gene", trial: "Trials found live", paper: "Recent papers", connection: "Connections from the atlas", bridge: "Cross-group bridges" };
 
 /** Cards come from tool results, not from the model's text, so they can't show an invented trial or link. */
 export default function Cards({ cards }: { cards: Card[] }) {
-  const kinds = ["trial", "paper", "connection", "bridge"].filter((k) => cards.some((c) => c.kind === k));
+  const kinds = ["disease", "gene", "trial", "paper", "connection", "bridge"].filter((k) => cards.some((c) => c.kind === k));
   if (!kinds.length) return null;
   return (
     <div className="cards">

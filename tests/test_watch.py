@@ -30,3 +30,27 @@ def test_watch_endpoint_survives_total_network_failure(monkeypatch):
     live._cache.clear()
     j = c.get("/api/disease/MONDO:0009265/watch").json()
     assert set(j["unreachable"]) == {"trials_updated", "upcoming_trials_updated", "papers"} and j["n_new"] == 0
+
+
+def test_digest_route_is_honest_when_no_digest_exists(tmp_path, monkeypatch):
+    from atlas import api
+    monkeypatch.setattr(api, "ROOT", tmp_path)
+    j = c.get("/api/digest").json()
+    assert j["loaded"] is False and "No weekly digest" in j["note"]
+
+
+def test_make_digest_records_failures_per_disease(tmp_path, monkeypatch):
+    import subprocess, sys, json
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    code = ("import sys; sys.path.insert(0, %r); from atlas import live\n"
+            "live.watch = lambda n, d, s, k: {'papers': {'ok': True, 'items': [{'pmid': '1'}]}, 'trials_updated': {'ok': False}, 'upcoming_trials_updated': {'ok': True, 'items': []}, 'unreachable': ['trials_updated']}\n"
+            "sys.argv = ['x', '--limit', '3', '--pause', '0']\n"
+            "exec(open(%r).read(), {'__file__': %r, '__name__': '__main__'})\n") % (str(root), str(root / "scripts/make_digest.py"), str(root / "scripts/make_digest.py"))
+    before = (root / "data/digest.json").read_text() if (root / "data/digest.json").exists() else None
+    try:
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(root))
+        assert r.returncode != 0 and "every lookup" in r.stderr + r.stdout            # all sources failing is not published as a quiet digest
+        assert json.loads((root / "data/digest.json").read_text())["diseases"]
+    finally:
+        (root / "data/digest.json").write_text(before) if before is not None else (root / "data/digest.json").unlink(missing_ok=True)

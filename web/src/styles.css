@@ -557,3 +557,7 @@ a.q:hover { background: var(--paper-2); }
 .adapt-facts { display: grid; grid-template-columns: minmax(120px, 170px) 1fr; gap: 6px 14px; margin: 0; font: 500 14px/1.45 var(--f-ui); }
 .adapt-facts dt { color: var(--ink-2); font-weight: 700; } .adapt-facts dd { margin: 0; }
 @media (max-width: 560px) { .adapt-facts { grid-template-columns: 1fr; } .adapt-facts dd { margin-bottom: 6px; } }
+
+.asksettings { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 8px 14px 0; font: 600 12.5px var(--f-ui); color: var(--ink-2); }
+.asksettings label { display: inline-flex; align-items: center; gap: 6px; }
+.asksettings select { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: 4px 6px; }

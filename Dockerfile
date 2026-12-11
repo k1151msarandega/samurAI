@@ -13,7 +13,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY atlas ./atlas
 COPY data/graph.json ./data/graph.json
-COPY data/explanations.json* ./data/
+COPY data/explanations.json* data/digest.json* ./data/
 COPY --from=web /web/dist ./web/dist
 RUN mkdir -p /app/data/cache && chmod -R 777 /app/data
 ENV PORT=7860
