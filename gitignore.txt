@@ -1,0 +1,14 @@
+data/raw/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.*
+refresh.log
+
+web/node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/
+web/pw.local.config.ts
+node_modules/

@@ -6,3 +6,4 @@ pytest
 openai
 anthropic
 pyyaml
+numpy
