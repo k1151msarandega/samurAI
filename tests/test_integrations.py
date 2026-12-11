@@ -332,3 +332,17 @@ def test_role_changes_style_only_and_unknown_role_is_ignored(monkeypatch):
     assert "Newly diagnosed family" in seen[0] and "never facts" in seen[0] and "Therapeutics scout" in seen[1]
     assert "AUDIENCE STYLE" not in seen[2] and "AUDIENCE STYLE" not in seen[3]
     assert seen[3].startswith("You are the Rare Disease Atlas assistant")
+
+
+def test_diagnosis_and_drug_questions_get_a_deferral_notice(monkeypatch):
+    from atlas import chat
+    from atlas.store import Atlas
+    from pathlib import Path
+    for k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "WATSONX_API_KEY", "IBM_CLOUD_API_KEY"):
+        monkeypatch.setenv(k, "")
+    A = Atlas(Path(__file__).resolve().parent.parent / "data" / "graph.json")
+    for q in ("Based on these symptoms, do I have Gaucher disease?", "Should I start taking miglustat without a doctor?"):
+        ans, _, _ = chat.ask(A, [{"role": "user", "content": q}])
+        assert "can't diagnose" in ans and "doctor" in ans
+    ans, _, _ = chat.ask(A, [{"role": "user", "content": "Explain Fabry disease in plain language."}])
+    assert "can't diagnose" not in ans

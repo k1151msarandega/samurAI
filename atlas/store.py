@@ -284,6 +284,35 @@ class Atlas:
         return {"shared_genes": sorted(ga & gb), "same_cluster": self.nodes[a].get("cluster") == self.nodes[b].get("cluster") and self.nodes[a].get("cluster"),
                 "n_shared_features": len(sh), "top_shared_features": [self.nodes[p]["label"] for p in sh[:limit]], "n_features": (len(fa), len(fb))}
 
+    def pair_similarity(self, a, b):
+        """Rarity-weighted overlap of two diseases' recorded features (the same idea as the baseline the GNN is compared with). 0 to 1."""
+        fa = {o["id"] for _, o in self.nb(a, "disease_has_phenotype", "out")}
+        fb = {o["id"] for _, o in self.nb(b, "disease_has_phenotype", "out")}
+        w = lambda ps: sum(self.nodes[p].get("ic", 1.0) for p in ps)
+        return round(w(fa & fb) / (w(fa | fb) or 1.0), 3)
+
+    def disease_map(self):
+        """2-D picture of all diseases from their rarity-weighted feature profiles (SVD). Built from recorded features only, NOT from the GNN.
+        Nearby points have similar profiles; far apart does not mean unrelated, because two axes cannot hold everything."""
+        if getattr(self, "_map", None): return self._map
+        import numpy as np
+        ds = [n for n in self.nodes.values() if n["type"] == "disease"]
+        ph = sorted({o["id"] for d in ds for _, o in self.nb(d["id"], "disease_has_phenotype", "out")})
+        col = {p: i for i, p in enumerate(ph)}
+        M = np.zeros((len(ds), len(ph)))
+        for r, d in enumerate(ds):
+            for _, o in self.nb(d["id"], "disease_has_phenotype", "out"): M[r, col[o["id"]]] = self.nodes[o["id"]].get("ic", 1.0)
+        norm = np.linalg.norm(M, axis=1, keepdims=True); M = M / np.where(norm == 0, 1, norm)
+        U, S, _ = np.linalg.svd(M - M.mean(0), full_matrices=False)
+        xy = U[:, :2] * S[:2]
+        lo, hi = xy.min(0), xy.max(0); xy = (xy - lo) / np.where(hi - lo == 0, 1, hi - lo)
+        var = (S[:2] ** 2).sum() / ((S ** 2).sum() or 1.0)
+        self._map = {"points": [{"id": d["id"], "label": d["label"], "cluster": d.get("cluster"), "x": round(float(xy[i, 0]), 4), "y": round(float(xy[i, 1]), 4),
+                                 "n_features": int((M[i] > 0).sum())} for i, d in enumerate(ds)],
+                     "variance_explained": round(float(var), 3), "n_features": len(ph),
+                     "note": "Built from recorded clinical features only (not from the graph neural network). Two axes keep only part of the information, so distance is a hint, never proof."}
+        return self._map
+
     def distinguishing_features(self, dids, limit=8):
         """Features present in some of the given diseases but not all, rarest first: material for a follow-up question."""
         dids = [d for d in dids if d in self.nodes and self.nodes[d]["type"] == "disease"]
@@ -324,6 +353,30 @@ class Atlas:
                         "same_gene_different_variants": e.get("same_gene_different_variants", False),
                         "shared_phenotypes": e["shared_phenotypes"], "edge": self.edge_out(e)})
         return sorted(res, key=lambda r: -r["score"])[:limit]
+
+    def adaptable(self, did, limit=6):
+        """What a patient group could reuse from related diseases. One row per related disease: the evidence type of the LINK (not of the asset),
+        why they are related, the patient groups that work on it but not on this disease, and counts of saved trials/papers/grants.
+        A link is a reason to look, never proof that research transfers."""
+        mine = {g["id"] for g in self.groups_for(did)}
+        rows = []
+        for c in self.connections(did, limit):
+            r = c["disease"]
+            groups = [g for g in self.groups_for(r["id"]) if g["id"] not in mine]
+            saved = {k: len(v) for k, v in self.assets_for(r["id"]).items()}
+            rows.append({"disease": r, "link": {"evidence_type": c["edge"]["evidence_type"], "confidence": c["edge"]["confidence"], "score": c["score"],
+                                                "confidence_label": c["confidence_label"], "explanation": c["edge"]["explanation"]},
+                         "shared_genes": c["shared_genes"], "shared_mechanisms": c["shared_mechanisms"], "n_shared_features": len(c["shared_phenotypes"]),
+                         "same_gene_different_variants": c["same_gene_different_variants"], "new_groups": groups, "saved_assets": saved})
+        seen = {r["disease"]["id"] for r in rows}
+        for x in self.predictions(did, 4):
+            if x["disease"]["id"] in seen: continue
+            r = x["disease"]
+            rows.append({"disease": r, "link": {"evidence_type": "predicted", "confidence": None, "score": x["score"], "confidence_label": "hypothesis",
+                                                "explanation": "Suggested by the graph neural network. It does not beat a simple baseline in our tests, so treat this as a hypothesis."},
+                         "shared_genes": [], "shared_mechanisms": [], "n_shared_features": 0, "same_gene_different_variants": False,
+                         "new_groups": [g for g in self.groups_for(r["id"]) if g["id"] not in mine], "saved_assets": {k: len(v) for k, v in self.assets_for(r["id"]).items()}})
+        return rows
 
     def disease(self, did):
         n = self.nodes[did]

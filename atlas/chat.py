@@ -73,6 +73,7 @@ def run_tool(A, name, a):
     try:
         out = _run_tool(A, name, _coerce_args(a))
         if hasattr(_tl, "seen"): _tl.seen.append(_trim(out, 30000))
+        if hasattr(_tl, "results"): _tl.results.append((name, out))
         return out
     except Exception as e:
         return {"error": f"tool {name} failed ({type(e).__name__}: {str(e)[:100]}). Try different arguments or answer without it."}
@@ -323,7 +324,28 @@ def _find_disease(A, text):
     return best[1] if best else None
 
 
+def _symptom_intent(A, d, text):
+    """True when the only words tying the question to disease d are everyday symptom words ('cherry red spot' also sits inside one alias of sialidosis),
+    so the question describes a symptom rather than naming a disease. A typo like 'Gacher' shares no word at all with the name, so it still counts as naming one."""
+    from .store import norm
+    pheno = getattr(A, "_pheno_words", None)
+    if pheno is None:
+        pheno = A._pheno_words = {w for n in A.nodes.values() if n["type"] == "phenotype" for w in norm(n["label"]).split()}
+    name_words = {w for t in [d["label"], *d.get("aliases", []), *d.get("genes", [])] for w in norm(t).split() if len(w) >= 3}
+    shared = {w for w in norm(text).split() if len(w) >= 3 and w in name_words}
+    return bool(shared) and shared <= pheno
+
+
 def _offline(A, text, log):
+    nct = re.search(r"\bNCT\d{8}\b", text)
+    if nct:
+        pre = (f"I can't verify trial {nct.group(0)}: the atlas can't look trials up by number. Check it at https://clinicaltrials.gov/study/{nct.group(0)}. "
+               "Below is what I can say without that trial.\n\n")
+        return pre + _offline(A, re.sub(r"\bNCT\d{8}\b", "", text), log)
+    return _offline_core(A, text, log)
+
+
+def _offline_core(A, text, log):
     from . import regions
     low = text.lower()
     country = next((v for k, v in CITY.items() if k in low), None) or next((c for c in regions.C if c.lower() in low), None)
@@ -333,14 +355,12 @@ def _offline(A, text, log):
         rows = call("scout_mechanism", mechanism_id=mid)
         return "Clusters sharing this mechanism (ranked from loaded data):\n" + "\n".join(f"- **{r['label']}**: {len(r['diseases'])} diseases, patient groups: {', '.join(r['patient_groups']) or 'none indexed'}. {r['rank_note']}" for r in rows[:5])
     if "bridge" in low or "hub" in low:
-        out, seen = [], set()
-        for c in A.clusters:
-            for b in A.cluster(c)["bridges"][:3]:
-                if frozenset((b["from"], b["to"])) in seen: continue
-                seen.add(frozenset((b["from"], b["to"]))); out.append(f"- {b['from']} ↔ {b['to']} (similarity {b['score']:.2f}, inferred from symptoms; mechanism unconfirmed)")
-        return "Cross-cluster bridges (hypotheses, not confirmed):\n" + ("\n".join(out[:10]) or "none above threshold")
+        out = [f"- {b['from']} ↔ {b['to']} (similarity {b['similarity']:.2f}, inferred from symptoms; mechanism unconfirmed)" for b in call("list_bridges")["bridges"]]
+        return "Cross-cluster bridges (hypotheses, not confirmed):\n" + ("\n".join(out) or "none above threshold")
     d = _find_disease(A, text)
-    if not d and re.search(r"syndrome|disease|disorder|dystrophy|anemia", low) and not re.search(r"spleen|liver|seiz|pain|weak|vision|hearing|delay", low):
+    sym = bool(d and _symptom_intent(A, d, text))
+    if sym: d = None
+    if not d and not sym and re.search(r"syndrome|disease|disorder|dystrophy|anemia", low) and not re.search(r"spleen|liver|seiz|pain|weak|vision|hearing|delay", low):
         return ("That condition is not in this atlas. It currently holds 107 lysosomal storage diseases (and a few gene-linked neighbours), so a missing name means "
                 "'not loaded', not 'no connections exist'. Next step: ask NORD or Orphanet for related patient communities, or tell me a gene symbol to check.")
     if not d:
@@ -378,33 +398,118 @@ PERSONA_STYLE = {
     "researcher": "The person chose 'Researcher'. Be precise and technical. Lead with shared features, genes, models and recent papers or trials; state evidence types and say what you would verify next.",
 }
 
+# Asking for a diagnosis or for medicine advice: answer with the atlas facts, but say plainly what this tool is not.
+DEFER_ASK = re.compile(r"\b(do|does|did|will)\s+(i|he|she|they|my\s+\w+|our\s+\w+)\s+(really\s+)?have\b|\bam\s+i\s+(sick|ill)\b|\bdiagnos(e|ing)\s+(me|him|her|my)\b|"
+                       r"\bshould\s+(i|we)\s+(start|stop|take|give|use|increase|skip)\b|\bwithout\s+(a|my|the)\s+doctor\b|\b(dose|dosage|how\s+much)\b.*\b(mg|take|give)\b", re.I)
+DEFER = ("**I can't diagnose, and I can't advise on starting, stopping or dosing a medicine.** I'm a research information tool, not a doctor. "
+         "Please talk to your doctor or a genetics clinician about this. What follows is general information from the atlas.\n\n")
 
-def ask(A, history, mode="chat", role=None):
-    """history: [{'role':'user'|'assistant','content':str}]. mode 'symptoms' uses the symptom-dialogue prompt.
-    Tries each configured provider in turn (IBM, OpenAI, Gemini); one failing (e.g. no credits) does not stop the next. Returns (answer, tool_log, how)."""
-    urgent = URGENT if RED_FLAGS.search(history[-1]["content"]) else ""
+
+def _try_providers(A, history, system):
+    """Try each configured provider in turn. Returns (text, log, 'prov:model', notes); text is None if none worked."""
     provs, notes = providers(), []
-    system = SYMPTOM_SYSTEM if mode == "symptoms" else SYSTEM
-    if role in PERSONA_STYLE:  # style only: the rules above (grounding, evidence labels, caveats, safety) always win
-        system += "\n\nAUDIENCE STYLE (affects tone, emphasis and order only; never facts, evidence labels, caveats or safety notices; if the person asks for a different style, follow them): " + PERSONA_STYLE[role]
     if provs and not _budget_ok():
         provs, notes = [], ["daily AI limit for this public demo reached"]
     for prov in provs:
         log = []
-        _tl.seen = []
+        _tl.seen, _tl.results = [], []
         try:
             text, model = {"watsonx": _watsonx, "openai": _openai, "gemini": _gemini}[prov](A, history, log, system)
-            text += grounding_notes(text, _tl.seen)
-            prefix = f"_({'; '.join(notes)}, so this answer came from {prov}.)_\n\n" if notes else ""
-            return urgent + prefix + text, log, f"{prov}:{model} (tools called: {len(log)}" + (f"; style: {role}" if role in PERSONA_STYLE else "") + ")"
+            return text, log, f"{prov}:{model}", notes
         except Exception as e:
             import traceback
             fr = traceback.extract_tb(e.__traceback__)[-1]
             notes.append(f"{prov} unavailable: {type(e).__name__}: {str(e)[:70]} [{os.path.basename(fr.filename)}:{fr.lineno}]")
+    return None, [], "", notes
+
+
+def build_cards(results):
+    """Structured cards built ONLY from what the tools returned this turn (never from the model's wording), so a card cannot show an invented trial or link."""
+    cards, seen = [], set()
+    def add(c, key):
+        if key not in seen and sum(1 for x in cards if x["kind"] == c["kind"]) < 8:
+            seen.add(key); cards.append(c)
+    def trials(block, upcoming):
+        if isinstance(block, dict) and block.get("ok"):
+            for t in block.get("trials") or block.get("items") or []:
+                if t.get("nct"): add({"kind": "trial", "nct": t["nct"], "title": t.get("title"), "status": t.get("status"), "phase": t.get("phase"),
+                                      "countries": t.get("countries") or [], "url": t.get("url") or f"https://clinicaltrials.gov/study/{t['nct']}", "upcoming": upcoming,
+                                      "source": "ClinicalTrials.gov, live"}, ("t", t["nct"]))
+    for name, out in results:
+        if name in ("find_trial_sites", "search_live_trials") and isinstance(out, dict) and "active" in out:
+            trials(out["active"], False); trials(out["upcoming"], True)
+        elif name == "get_live_research" and isinstance(out, dict):
+            trials(out.get("trials"), False); trials(out.get("upcoming_trials"), True)
+            pb = out.get("recent_papers")
+            for p_ in (pb.get("items") or []) if isinstance(pb, dict) and pb.get("ok") else []:
+                if p_.get("pmid"): add({"kind": "paper", "pmid": p_["pmid"], "title": p_.get("title"), "journal": p_.get("journal"), "date": p_.get("date"),
+                                        "url": p_.get("url") or f"https://pubmed.ncbi.nlm.nih.gov/{p_['pmid']}/", "source": "PubMed, live"}, ("p", p_["pmid"]))
+        elif name == "get_connections" and isinstance(out, list):
+            for c in out[:6]:
+                add({"kind": "connection", "disease": c["disease"], "id": c["id"], "evidence_type": c["evidence_type"], "confidence": c["confidence"], "why": c["why"]}, ("c", c["id"]))
+        elif name == "list_bridges" and isinstance(out, dict):
+            for b in out.get("bridges", [])[:8]:
+                add({"kind": "bridge", "from": b["from"], "to": b["to"], "similarity": b["similarity"], "evidence_type": b["evidence_type"]}, ("b", b["from"], b["to"]))
+    return cards
+
+
+def _ask(A, history, mode="chat", role=None):
+    """Returns (answer, tool_log, how, cards)."""
+    urgent = URGENT if RED_FLAGS.search(history[-1]["content"]) else ""
+    if not urgent and DEFER_ASK.search(history[-1]["content"]):
+        urgent = DEFER
+    system = SYMPTOM_SYSTEM if mode == "symptoms" else SYSTEM
+    if role in PERSONA_STYLE:  # style only: the rules above (grounding, evidence labels, caveats, safety) always win
+        system += "\n\nAUDIENCE STYLE (affects tone, emphasis and order only; never facts, evidence labels, caveats or safety notices; if the person asks for a different style, follow them): " + PERSONA_STYLE[role]
+    text, log, prov, notes = _try_providers(A, history, system)
+    if text is not None:
+        cards = build_cards(getattr(_tl, "results", []))
+        text += grounding_notes(text, _tl.seen)
+        prefix = f"_({'; '.join(notes)}, so this answer came from {prov.split(':')[0]}.)_\n\n" if notes else ""
+        return urgent + prefix + text, log, f"{prov} (tools called: {len(log)}" + (f"; style: {role}" if role in PERSONA_STYLE else "") + ")", cards
     note = (f"AI model unavailable ({'; '.join(notes)}); answered from atlas data with a template instead.\n\n") if notes else ""
     tlog = []
+    _tl.seen, _tl.results = [], []
     text = _offline(A, history[-1]["content"], tlog)
-    return urgent + note + text, tlog, "template from atlas data (no AI model used)"
+    return urgent + note + text, tlog, "template from atlas data (no AI model used)", build_cards(_tl.results)
+
+
+def ask(A, history, mode="chat", role=None):
+    """history: [{'role':'user'|'assistant','content':str}]. mode 'symptoms' uses the symptom-dialogue prompt.
+    Tries each configured provider in turn (IBM, OpenAI, Gemini); one failing (e.g. no credits) does not stop the next. Returns (answer, tool_log, how)."""
+    return _ask(A, history, mode, role)[:3]
+
+
+LANGS = {"es": "Spanish", "fr": "French", "pt": "Portuguese", "de": "German", "ar": "Arabic", "sw": "Swahili", "hi": "Hindi", "zh": "Simplified Chinese"}
+REWRITE_SYSTEM = ("You rewrite an existing answer from a rare-disease research atlas for a different reader. RULES: add no new medical facts, numbers, drugs, trials or links of your own. "
+                  "Keep every evidence label (observed, curated, electronic, inferred, text_matched, extracted, predicted), every 'not loaded' or 'hypothesis' caveat, and every ID or gene symbol exactly as written. "
+                  "Never claim a diagnosis. Reply with the rewritten answer only.")
+REWRITE = {
+    "simpler": "Rewrite the answer below in simpler words: short sentences, about a 12-year-old reading level, explain every medical term in a few words. Keep all the caveats. Do not call tools.",
+    "detail": "Expand the answer below with more detail. You may call tools to look up more about the diseases, genes or connections it mentions; use only what the tools return. Keep the same structure and evidence labels.",
+    "translate": "Translate the answer below into {lang}. Keep disease names, gene symbols, trial ids (NCT numbers) and URLs unchanged. Do not call tools.",
+}
+_NOTICE_SPLIT = "\n\n⚠️ **Not found in this atlas"
+
+
+def rewrite(A, answer, kind, language=None):
+    """Simpler / more detail / translate a previous answer. Safety notices at the top and the grounding warning at the bottom are kept verbatim, outside the model's hands. Returns (text, how)."""
+    if kind not in REWRITE or (kind == "translate" and language not in LANGS):
+        raise ValueError("unknown rewrite")
+    head = ""
+    for n in (URGENT, DEFER):
+        if answer.startswith(n): head, answer = n, answer[len(n):]
+    answer, sep, tail = answer.partition(_NOTICE_SPLIT)
+    tail = (_NOTICE_SPLIT + tail) if sep else ""
+    instr = REWRITE[kind].format(lang=LANGS.get(language, ""))
+    text, log, prov, notes = _try_providers(A, [{"role": "user", "content": f"{instr}\n\nANSWER:\n{answer}"}], REWRITE_SYSTEM)
+    if text is None:
+        why = f" ({'; '.join(notes)})" if notes else ""
+        return head + "Rewriting needs an AI model, and none could be reached right now" + why + ". The original answer above is unchanged.", "no AI model used"
+    _tl.seen = list(getattr(_tl, "seen", [])) + [answer]
+    text += grounding_notes(text, _tl.seen)
+    if kind == "translate": text += f"\n\n_Machine translation into {LANGS[language]}. Ask a fluent speaker or your care team to check the medical wording._"
+    return head + text + tail, f"{prov} ({kind}" + (f", {language}" if kind == "translate" else "") + f"; tools called: {len(log)})"
 
 
 def diagnose(A):

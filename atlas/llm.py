@@ -301,6 +301,22 @@ def extract_claims(title, abstract):
     return r.get("claims", [])
 
 
+def _norm_quote(t):
+    """Case, whitespace and typographic quotes/dashes folded, so only real wording differences count as a mismatch."""
+    t = (t or "").translate({0x2018: "'", 0x2019: "'", 0x201c: '"', 0x201d: '"', 0x2013: "-", 0x2014: "-", 0x00a0: " "})
+    return re.sub(r"\s+", " ", t).strip().lower().strip(" .…")
+
+
+def verify_quote(span, title, abstract, max_words=25):
+    """The literal-quote guard. A claim is kept only if its quoted span appears word for word in the paper's title or abstract.
+    Returns (ok, reason). Catches paraphrased or invented evidence before any reviewer model is paid to look at it."""
+    q = _norm_quote(span)
+    if len(q.split()) < 3: return False, "quote missing or too short"
+    if len(q.split()) > max_words + 5: return False, f"quote longer than {max_words} words"
+    src = _norm_quote(f"{title}. {abstract}") + " " + _norm_quote(title) + " " + _norm_quote(abstract)
+    return (q in src), ("" if q in src else "quote is not in the title or abstract")
+
+
 _NODE_TYPES = {"disease": ["disease"], "gene": ["gene"], "pathway_or_mechanism": ["pathway", "mechanism"], "phenotype": ["phenotype"]}
 
 
@@ -388,6 +404,10 @@ def run_extract(papers_path, graph_path, out_path, max_papers=120, workers=6, ma
             s = resolve_term(A, c["subject"], c["subject_type"])
             o = resolve_term(A, c["object"], c["object_type"])
             row = {"pmid": p["pmid"], "subject": c["subject"], "object": c["object"], "relation": c["relation"], "stance": c["stance"], "span": c["span"]}
+            ok_q, why_q = verify_quote(c.get("span"), p["title"], p["abstract"])
+            if not ok_q:  # no reviewer is paid to look at a claim whose evidence is not literally in the paper
+                res.append(("rejected", {**row, "rejected_by": "quote_guard", "reason": why_q})); continue
+            row["quote_verified"] = True
             if not (s and o and s != o):
                 res.append(("unresolved", row)); continue
             row.update(subject_id=s, object_id=o)

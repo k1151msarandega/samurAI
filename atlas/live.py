@@ -96,3 +96,42 @@ def whats_new(node, n=8):
     out["upcoming_trials"] = trials(nm, n, "NOT_YET_RECRUITING")
     out["papers"] = papers(nm, n)
     return out
+
+
+def _iso(s):
+    """Best-effort ISO date from PubMed ('2026 Nov 12', '2026 Nov', '2026') or ClinicalTrials.gov ('2026-11-30', '2026-11') strings.
+    Month-only dates count as the 1st, so they are never wrongly called 'new'. Returns (iso or None, precision)."""
+    s = (s or "").strip()
+    for fmt, prec in (("%Y-%m-%d", "day"), ("%Y %b %d", "day"), ("%Y-%m", "month"), ("%Y %b", "month"), ("%Y", "year")):
+        try: return datetime.strptime(s, fmt).strftime("%Y-%m-%d"), prec
+        except ValueError: continue
+    return None, None
+
+
+def watch(node, days=60, since=None, n=15):
+    """Research watch: what changed for a disease in the last `days` days, flagged 'new' when later than `since` (YYYY-MM-DD, kept by the browser).
+    Stateless on purpose: nothing about the visitor is stored on the server. Dates the source gives only to the month or year are flagged as such."""
+    from datetime import timedelta
+    since = since if since and _iso(since)[0] else None
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    nm, t = None, None
+    for cand in names_for(node):
+        t = trials(cand, n); nm = cand
+        if not t.get("ok") or t.get("items"): break
+    up, pp = trials(nm, n, "NOT_YET_RECRUITING"), papers(nm, n, days)
+
+    def tag(block, key):
+        if not block or not block.get("ok"): return block
+        items = []
+        for i in block.get("items") or []:
+            iso, prec = _iso(i.get(key))
+            items.append({**i, "date_iso": iso, "date_precision": prec, "is_new": bool(since and iso and iso > since)})
+        return {**block, "items": items}
+    t, up, pp = tag(t, "last_update"), tag(up, "last_update"), tag(pp, "date")
+    if t and t.get("ok"): t["items"] = [i for i in t["items"] if i["date_iso"] and i["date_iso"] >= cutoff]
+    if up and up.get("ok"): up["items"] = [i for i in up["items"] if i["date_iso"] and i["date_iso"] >= cutoff]
+    blocks = {"trials_updated": t, "upcoming_trials_updated": up, "papers": pp}
+    return {"disease": node.get("label"), "name_used": nm, "checked_at": _now(), "checked_date": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "window_days": days, "since": since,
+            "n_new": sum(1 for b in blocks.values() if b and b.get("ok") for i in b["items"] if i["is_new"]),
+            "unreachable": [k for k, b in blocks.items() if not b or not b.get("ok")], **blocks,
+            "note": "Live from ClinicalTrials.gov and PubMed. An unreachable source is not the same as nothing new. These records are not vetted by the atlas."}

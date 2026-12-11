@@ -4,7 +4,7 @@
   python scripts/run_pipeline.py            # everything available
   python scripts/run_pipeline.py --quick    # small sample (3 diseases, 30 papers) to check your setup
 """
-import os, subprocess, sys
+import json, os, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,9 +13,15 @@ quick = "--quick" in sys.argv
 has_llm = bool(os.getenv("WATSONX_API_KEY") and os.getenv("WATSONX_PROJECT_ID") or os.getenv("OPENAI_API_KEY") or os.getenv("GEMINI_API_KEY"))
 
 
+REPORT = []
+CRITICAL = ("1/8", "2/8", "8/8")  # without these there is no usable graph; every other step may fail and the rest still runs
+
+
 def run(title, *cmd, ok=True):
-    print(f"\n=== {title}")
+    print(f"\n=== {title}", flush=True)
+    t0 = time.time()
     r = subprocess.run([PY, *cmd], cwd=ROOT)
+    REPORT.append({"step": title, "script": " ".join(cmd), "exit_code": r.returncode, "seconds": round(time.time() - t0, 1), "critical": title.startswith(CRITICAL)})
     if r.returncode and ok:
         print(f"   (step ended with code {r.returncode}; continuing)")
 
@@ -36,4 +42,10 @@ run("9b  gene details: UniProt, AlphaFold, Open Targets, BioGRID", "scripts/inge
 run("9c  merge gene details into the graph", "scripts/apply_genes.py")
 if has_llm:
     run("explanations (peer-reviewed)", "scripts/precompute_explanations.py", *(["--limit", "10"] if quick else []))
+(ROOT / "data").mkdir(exist_ok=True)
+(ROOT / "data" / "refresh_report.json").write_text(json.dumps({"finished_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "steps": REPORT}, indent=2))
+print("\n=== Step summary")
+for x in REPORT: print(f"  {'OK  ' if not x['exit_code'] else 'FAIL'} {x['step']}  ({x['seconds']}s)" + ("  <- CRITICAL" if x["critical"] and x["exit_code"] else ""))
+if any(x["critical"] and x["exit_code"] for x in REPORT):
+    sys.exit("A critical step failed; the graph must not be published.")
 print("\nDone. Start the API:  uvicorn atlas.api:app --port 8000")

@@ -1,8 +1,9 @@
 """FastAPI app. Run: uvicorn atlas.api:app --reload --port 8000   (docs at /docs)"""
-import json, os
+import json, os, time
+from collections import defaultdict, deque
 from pathlib import Path
 
-from fastapi import APIRouter, Body, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,6 +16,31 @@ A = Atlas(os.getenv("ATLAS_GRAPH", ROOT / "data/graph.json"))
 app = FastAPI(title="Rare Disease Atlas engine", version="0.1")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 r = APIRouter()  # mounted at / (original contract) and at /api (used by the web front end)
+
+
+_hits = defaultdict(deque)
+
+
+def client_ip(request):
+    """Render (and most hosts) append the real client address to X-Forwarded-For; the LAST entry is the one the trusted proxy added, so a visitor cannot fake it by sending their own header."""
+    xff = request.headers.get("x-forwarded-for", "")
+    return xff.split(",")[-1].strip() if xff else (request.client.host if request.client else "unknown")
+
+
+def rate(bucket, default_n, window):
+    """Per-visitor limit for endpoints that cost money or call other services. Memory only, resets on restart. Override with ATLAS_RATE_<BUCKET> (count), or ATLAS_RATE_DISABLE=1."""
+    def dep(request: Request):
+        if os.getenv("ATLAS_RATE_DISABLE") == "1": return
+        n, now = int(os.getenv(f"ATLAS_RATE_{bucket.upper()}", default_n)), time.time()
+        q = _hits[(bucket, client_ip(request))]
+        while q and now - q[0] > window: q.popleft()
+        if len(q) >= n:
+            wait = int(window - (now - q[0])) + 1
+            raise HTTPException(429, f"Too many requests just now. Please wait about {max(1, wait // 60)} minute(s) and try again. (This limit protects a free public demo.)", headers={"Retry-After": str(wait)})
+        q.append(now)
+        if len(_hits) > 5000:  # forget visitors with nothing recent
+            for k in [k for k, v in _hits.items() if not v or now - v[-1] > window]: _hits.pop(k, None)
+    return Depends(dep)
 
 
 def need(i, t=None):
@@ -187,6 +213,28 @@ def peer_review(body: dict = Body(..., example={"subject": "GBA", "relation": "i
 
 
 # ---------------------------------------------------------------- routes added for the web front end
+def _growth_summary():
+    f = ROOT / "data" / "eval" / "ai_growth.json"
+    try:
+        j = json.loads(f.read_text())
+        return {k: j.get(k) for k in ("embedder", "baseline_mean", "text_mean", "combined_mean", "combined_wins", "keep", "verdict")}
+    except Exception:
+        return None
+
+
+@r.get("/stats")
+def stats():
+    """Numbers for the Home page, all computed from the loaded graph (nothing typed in by hand)."""
+    from collections import Counter
+    m, g = A.meta, A.meta.get("gnn") or {}
+    ms = g.get("multi_split_eval") or {}
+    return {"diseases": m["counts"]["diseases"], "edges": len(A.edges), "built_at": m.get("built_at"), "hpo_release": m.get("hpo_release"),
+            "evidence_counts": dict(Counter(e.get("evidence_type") or "unknown" for e in A.edges.values())),
+            "sources_loaded": len(m.get("sources_loaded", [])), "sources_not_loaded": m.get("sources_not_loaded", []), "ai_growth": _growth_summary(),
+            "gnn": {"test_auc": g.get("test_auc"), "baseline_auc": g.get("baseline_auc"), "multi_gnn": ms.get("gnn_mean"), "multi_baseline": ms.get("baseline_mean"),
+                    "splits": len(ms.get("splits", [])), "beats_baseline": ms.get("gnn_beats_baseline")} if g else None}
+
+
 @r.get("/meta")
 def meta():
     """Everything the front end needs once: counts, notice, sources status, model status."""
@@ -215,7 +263,45 @@ def disease_page(disease_id: str):
             "explanation": (precomputed(disease_id) or {}).get("text")}
 
 
-@r.get("/disease/{disease_id}/live")
+@r.get("/disease/{disease_id}/adapt")
+def disease_adapt(disease_id: str, limit: int = 6):
+    """'What can we adapt?': related diseases and what each could lend, with the evidence type of every link."""
+    need(disease_id, "disease")
+    rows = A.adaptable(disease_id, max(1, min(limit, 10)))
+    saved = sum(sum(r["saved_assets"].values()) for r in rows)
+    gaps = []
+    if not saved: gaps.append("Saved trial, paper and grant records are not loaded for these diseases. Use the live check, which asks ClinicalTrials.gov and PubMed directly.")
+    if not rows: gaps.append("No related disease passed the similarity threshold in the loaded evidence. That means not enough data, not that nothing is related.")
+    return {"disease": A.brief(A.nodes[disease_id]), "rows": rows, "gaps": gaps,
+            "caveat": "A link is a reason to look, not proof that research or a trial design carries over. Check with a clinician or researcher before relying on it."}
+
+
+@r.get("/disease/{disease_id}/claims")
+def disease_claims(disease_id: str):
+    """AI-extracted claims about this disease, each with the literal quote and the paper. Always a hypothesis, never a finding."""
+    need(disease_id, "disease")
+    out = []
+    for e in A.edges.values():
+        if e["type"] != "claim" or disease_id not in (e["source"], e["target"]): continue
+        ev0 = (e.get("evidence") or [{}])[0]
+        out.append({"subject": A.nodes[e["source"]]["label"], "relation": e.get("relation"), "object": A.nodes[e["target"]]["label"], "stance": e.get("stance"),
+                    "quote": ev0.get("span"), "pmid": (ev0.get("source") or "").replace("PMID:", ""), "url": ev0.get("url"), "confidence": e.get("confidence"), "note": ev0.get("note")})
+    return {"disease": A.brief(A.nodes[disease_id]), "claims": out, "label": "AI-extracted from abstracts and checked by other models. A hypothesis, not a finding.",
+            "loaded": any(e["type"] == "claim" for e in A.edges.values())}
+
+
+@r.get("/disease/{disease_id}/watch", dependencies=[rate("live", 60, 600)])
+def disease_watch(disease_id: str, days: int = 60, since: str | None = None):
+    """Research watch: new papers and trial updates in the last `days` days; `since` (YYYY-MM-DD, kept in the visitor's browser) marks what is new to them."""
+    need(disease_id, "disease")
+    from . import live
+    try:
+        return live.watch(A.nodes[disease_id], max(7, min(days, 365)), since)
+    except Exception as e:
+        raise HTTPException(502, f"live lookup failed: {str(e)[:120]}")
+
+
+@r.get("/disease/{disease_id}/live", dependencies=[rate("live", 60, 600)])
 def disease_live(disease_id: str):
     """Live ClinicalTrials.gov + PubMed lookup (not a saved copy)."""
     need(disease_id, "disease")
@@ -269,7 +355,19 @@ def gnn():
 @r.get("/pair")
 def pair(a: str, b: str):
     need(a, "disease"); need(b, "disease")
-    return {"a": A.brief(A.nodes[a]), "b": A.brief(A.nodes[b]), "overlap": A.pair_overlap(a, b)}
+    ov = A.pair_overlap(a, b)
+    sim = A.pair_similarity(a, b)
+    # Does anything besides the model's score support a predicted link? Said plainly, because the model alone is not evidence.
+    corroborated = bool(ov["shared_genes"] or ov["n_shared_features"] >= 3)
+    return {"a": A.brief(A.nodes[a]), "b": A.brief(A.nodes[b]), "overlap": ov, "feature_similarity": sim, "corroborated": corroborated,
+            "verdict": ("The graph also shows shared genes or features, so this is not only the model's opinion." if corroborated
+                        else "Nothing else in the graph supports this link. It rests on the model alone, which does not beat a simple baseline, so treat it as a weak hypothesis.")}
+
+
+@r.get("/map")
+def disease_map():
+    """Two-dimensional map of the diseases (from recorded features, not the GNN)."""
+    return A.disease_map()
 
 
 @r.get("/chat/status")
@@ -278,22 +376,31 @@ def chat_status():
     return {"providers": chat.providers(), "hint": chat.setup_hint()}
 
 
-@r.get("/chat/diagnose")
+@r.get("/chat/diagnose", dependencies=[rate("diagnose", 5, 3600)])
 def chat_diagnose():
     """Open /api/chat/diagnose in a browser to see, per AI provider, whether a real tool-calling round trip works and where it fails."""
     from . import chat
     return chat.diagnose(A)
 
 
-@r.post("/chat")
+@r.post("/chat", dependencies=[rate("chat", 24, 600)])
 def chat_post(body: dict = Body(...)):
     """{messages:[{role,content}], mode:'chat'|'symptoms', role: 'leader'|'family'|'scout'|'researcher'|null} -> {answer, how, tools}. Sync def: FastAPI runs it in a worker thread."""
     from . import chat
-    msgs = [{"role": m["role"], "content": str(m["content"])[:2000]} for m in body.get("messages", []) if m.get("role") in ("user", "assistant")][-12:]
+    msgs = [{"role": m["role"], "content": str(m["content"])[:4000]} for m in body.get("messages", []) if m.get("role") in ("user", "assistant")][-12:]
+    tr = body.get("transform")
+    if tr:  # {kind:'simpler'|'detail'|'translate', language:'es'...}: rewrite the last assistant answer
+        if not msgs or msgs[-1]["role"] != "assistant":
+            raise HTTPException(422, "to rewrite, the last message must be the assistant answer")
+        try:
+            text, how = chat.rewrite(A, msgs[-1]["content"], tr.get("kind"), tr.get("language"))
+        except ValueError:
+            raise HTTPException(422, "unknown transform or language")
+        return {"answer": text, "how": how, "tools": [], "cards": []}
     if not msgs or msgs[-1]["role"] != "user":
         raise HTTPException(422, "last message must be from the user")
-    ans, log, how = chat.ask(A, msgs, "symptoms" if body.get("mode") == "symptoms" else "chat", body.get("role"))
-    return {"answer": ans, "how": how, "tools": [t[0] for t in log]}
+    ans, log, how, cards = chat._ask(A, msgs, "symptoms" if body.get("mode") == "symptoms" else "chat", body.get("role"))
+    return {"answer": ans, "how": how, "tools": [t[0] for t in log], "cards": cards}
 
 
 app.include_router(r)
